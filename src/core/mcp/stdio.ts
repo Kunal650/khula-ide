@@ -113,6 +113,7 @@ class LocalServer implements ServerLink, Transport {
         });
         child.on("error", (error: NodeJS.ErrnoException) => {
           this.#ending ??= startProblem(error, command);
+          this.#stderr = ""; // On Windows, cmd.exe says the same in its own words.
           done();
           reject(error);
           this.#close();
@@ -124,7 +125,7 @@ class LocalServer implements ServerLink, Transport {
       child.stdout.on("error", (error) => this.onerror?.(error));
       child.stderr.on("error", () => {});
       child.stdout.on("data", (chunk: Buffer) => this.#read(chunk));
-      child.stderr.on("data", (chunk: Buffer) => { this.#stderr = tail(this.#stderr, chunk); });
+      child.stderr.on("data", (chunk: Buffer) => { if (!this.#closed) this.#stderr = tail(this.#stderr, chunk); });
     });
   }
 

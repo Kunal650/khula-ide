@@ -256,7 +256,8 @@ describe("commands", () => {
     await h.idle();
     const { output, isError } = h.provider.results[0]!;
     expect(isError).toBe(true);
-    expect(output.replaceAll("\r", "")).toContain(`${h.root}\nyes\n[${windows ? "%KHULA_SECRET_FOR_TEST%" : ""}]\n`);
+    // The two streams may arrive in any order.
+    expect(output.replaceAll("\r", "").replace("err\n", "")).toContain(`${h.root}\nyes\n[${windows ? "%KHULA_SECRET_FOR_TEST%" : ""}]\n`);
     expect(output).toContain("err");
     expect(output).toContain("Exit code 3");
   });
