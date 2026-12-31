@@ -2,9 +2,9 @@ import { chmod, mkdir, readFile, realpath, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { APP_ID, APP_NAME, type Limits, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
+import { APP_ID, APP_NAME, type EditHook, type Limits, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
 import { sameModel } from "../shared/models.ts";
-import { limitsSchema, mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
+import { hooksSchema, limitsSchema, mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
 import { writeAtomic } from "./workspace/atomic.ts";
 import { errnoOf } from "./workspace/errors.ts";
 
@@ -21,11 +21,12 @@ export function defaultDataDir(env: NodeJS.ProcessEnv = process.env): string {
 export interface ProjectRecord {
   trusted: boolean;
   rules: PermissionRules;
+  hooks: EditHook[];
 }
 
 const settingsSchema = z.object({ model: modelConfigSchema, saved: z.array(modelConfigSchema).default([]) });
 const MAX_MODELS = 50;
-const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rules: rulesSchema }));
+const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rules: rulesSchema, hooks: hooksSchema.default([]) }));
 const serversSchema = z.array(mcpServerSchema);
 const recentSchema = z.array(z.string());
 const MAX_RECENT = 8;
@@ -103,7 +104,7 @@ export class StateStore {
   }
 
   project(root: string): ProjectRecord {
-    return this.#projects.get(root) ?? { trusted: false, rules: { allow: [], deny: [] } };
+    return this.#projects.get(root) ?? { trusted: false, rules: { allow: [], deny: [] }, hooks: [] };
   }
 
   updateProject(root: string, change: (record: ProjectRecord) => ProjectRecord): Promise<void> {

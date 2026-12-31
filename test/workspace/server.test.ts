@@ -134,7 +134,7 @@ test("an untrusted project runs nothing", async () => {
   const { server, agent } = await startCore();
   const client = await TestClient.connect(server);
   const info = await client.call("project.open", { root });
-  expect(info).toEqual({ root, tooWide: null, name: path.basename(root), trusted: false, instructionsFile: "CLAUDE.md", rules: { allow: [], deny: [] } });
+  expect(info).toEqual({ root, tooWide: null, name: path.basename(root), trusted: false, instructionsFile: "CLAUDE.md", hooks: [], rules: { allow: [], deny: [] } });
   expect(await client.call("git.status", {})).toEqual({ isRepo: false, branch: null, upstream: null, files: [], operation: null });
   const refused = { code: "untrusted" };
   await expect(client.call("git.diff", { path: "a.txt", staged: false })).rejects.toMatchObject(refused);

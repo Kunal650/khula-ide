@@ -131,6 +131,24 @@ export interface ProjectInfo {
   /** Project instruction file found at the root, if any. */
   instructionsFile: string | null;
   rules: PermissionRules;
+  /** The person's own commands for after the agent's edits. Never from the project's files. */
+  hooks: EditHook[];
+}
+
+export interface EditHook {
+  /** Patterns as in .gitignore, with commas or spaces between them, such as "*.ts, *.tsx". "!" leaves something out. */
+  files: string;
+  /** A program and its arguments, not a line for a shell. "{file}" stands for the full path. */
+  command: string;
+}
+
+/** Instructions for a kind of task that the agent can use. */
+export interface SkillInfo {
+  name: string;
+  description: string;
+  from: "personal" | "project";
+  /** Of its SKILL.md. */
+  path: string;
 }
 
 export interface Usage {
@@ -392,6 +410,10 @@ export interface Methods {
   "project.forgetRecent": [{ root: string }, string[]];
   "project.trust": [{ trusted: boolean }, ProjectInfo];
   "project.setRules": [PermissionRules, ProjectInfo];
+
+  "project.setHooks": [EditHook[], ProjectInfo];
+  /** Those of the person, and those of the open project when it is trusted. */
+  "project.skills": [Record<string, never>, SkillInfo[]];
 
   "fs.list": [{ path: string }, FileEntry[]];
   "fs.read": [{ path: string }, FileContent];

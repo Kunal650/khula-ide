@@ -80,6 +80,8 @@ export async function startMock({ port = 0, project = null, trusted = false, has
 
   let open = project;
   const trust = new Map(project ? [[project, trusted]] : []);
+  let hooks = [];
+  const skills = [{ name: "release", description: "How to <b>release</b>\u200b", from: "personal", path: "/home/you/.agents/skills/release/SKILL.md" }, { name: "tidy", description: "", from: "project", path: "/work/basket/.agents/skills/tidy/SKILL.md" }];
   let rules = { allow: ["npm test"], deny: ["rm -rf *"] };
   let settings = {
     model: { provider: "anthropic", model: "claude-opus-5-6" },
@@ -99,7 +101,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
 
   const info = () => open && {
     tooWide: open === project ? tooWide : null, root: open, name: open.split("/").pop(), trusted: trust.get(open) ?? false,
-    instructionsFile: files.has("AGENTS.md") ? "AGENTS.md" : null, rules,
+    instructionsFile: files.has("AGENTS.md") ? "AGENTS.md" : null, rules, hooks,
   };
   const needProject = () => open || fail("no-project", "Open a folder first.");
   const needTrust = () => { needProject(); if (!trust.get(open)) fail("untrusted", "This folder is in restricted mode."); };
@@ -232,6 +234,13 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       s.processes = [{ id: "p1", command: "npm run dev", startedAt: now() }];
       started("done", "Listening on http://localhost:5173\n\nProcess p1 is running.");
       await say(s, "The server runs.");
+    } else if (/web/.test(text)) {
+      const page = tool(s, "read_web_page", "Read https://docs.example.com/guide", { url: "https://docs.example.com/guide" });
+      const go = await ask(s, { kind: "web", url: "https://docs.example.com/guide?q=a\u200b", host: "docs.example.com", reason: "Learn the <b>API</b>" });
+      if (!go) return finish(s, page);
+      page(go.decision === "deny" ? "denied" : "done", go.feedback ?? "# Guide");
+      const plain = await ask(s, { kind: "web", url: "http://plain.example.com/", host: "plain.example.com", reason: "" });
+      if (plain) await say(s, `Read it: ${go.decision}.`);
     } else if (/spend/.test(text)) {
       const go = await ask(s, { kind: "spending", spentUsd: 1.234, limitUsd: 1 });
       if (go?.decision === "allow") await say(s, "Going on.");
@@ -314,6 +323,8 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       calls.push({ method: "trust saved" });
       return info();
     },
+    "project.setHooks": (next) => { hooks = next; return info(); },
+    "project.skills": () => (trust.get(open) ? skills : skills.slice(0, 1)),
     "project.setRules": (next) => { rules = next; return info(); },
     "fs.list": ({ path }) => {
       needProject();

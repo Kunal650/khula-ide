@@ -13,6 +13,7 @@ import { parseWebUrl } from "../web/address.ts";
 import type { WebPage } from "../web/page.ts";
 import { checkEdit } from "./check.ts";
 import { holdsPrivateKey, isSecretFile } from "../../shared/secret-files.ts";
+import { runEditHooks } from "./hooks.ts";
 import type { Processes, Reading } from "./processes.ts";
 import { numbered, type ToolInput } from "./tools.ts";
 
@@ -38,6 +39,8 @@ export interface ActionHost {
   /** Records a decision that was made without asking. */
   decided(decision: "allow" | "deny", by: string, what: string): Promise<void>;
   notice(level: "info" | "error", text: string): Promise<void>;
+  /** Records that a command of the person ran by itself. */
+  ran(what: string, detail: unknown): Promise<void>;
   /** Records that an MCP server is about to receive this input. */
   sending(tool: McpTool, input: unknown): Promise<void>;
   /** Keeps the original (null: there was none) unless it is kept already. */
@@ -209,7 +212,11 @@ export async function editFile(
       await checkpoint.discard();
       throw error;
     }
-    problems = await check.written();
+    const said = await runEditHooks(host, file, target.absolute);
+    const final = await workspace.read(file).then(({ content }) => content, () => null);
+    problems = final === null ? "" : await check.written(final);
+    if (final !== result) problems = `\n\nA command that the person set up for after edits, such as a formatter, then changed the file. Read it again before you edit it further.${problems}`;
+    if (said) problems += `\n\n${said}`;
   } finally {
     check.end();
   }

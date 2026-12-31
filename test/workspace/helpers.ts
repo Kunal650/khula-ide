@@ -72,7 +72,7 @@ export async function startCore(options: { env?: NodeJS.ProcessEnv; dataDir?: st
   const keys = options.keys ?? new KeyRing({ env: options.env ?? {} });
   const hub = new ClientHub();
   const agent = stubAgent();
-  const core = new Core({ state, keys, hub, createAgent: agent.create });
+  const core = new Core({ state, keys, hub, createAgent: agent.create, personalSkills: [path.join(dataDir, "skills")] });
   const server = await startServer({
     core, hub, uiDir: options.uiDir ?? tempDir({ "index.html": "<!doctype html>hello" }),
     redact: (text) => keys.redact(text), authTimeoutMs: options.authTimeoutMs ?? 5_000,

@@ -1,5 +1,7 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessByStdio, spawn, type SpawnOptions } from "node:child_process";
+import type { Readable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
+import crossSpawn from "cross-spawn";
 
 export const DEFAULT_TIMEOUT_S = 120;
 export const MAX_TIMEOUT_S = 600;
@@ -39,7 +41,9 @@ export interface CommandResult {
  * timeout, on abort, and when the shell itself ends, so nothing is left behind.
  */
 export function runCommand(opts: {
+  /** For the shell, or a program when there are `args`. */
   command: string;
+  args?: string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
   timeoutMs: number;
@@ -53,14 +57,12 @@ export function runCommand(opts: {
     let finished = false;
     let progress: NodeJS.Timeout | undefined;
 
-    const child = spawn(opts.command, {
-      shell: true,
-      cwd: opts.cwd,
-      env: opts.env,
-      stdio: ["ignore", "pipe", "pipe"],
-      detached: process.platform !== "win32",
-      windowsHide: true,
-    });
+    const options = {
+      cwd: opts.cwd, env: opts.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true,
+    } satisfies SpawnOptions;
+    // On Windows, cross-spawn finds npx.cmd and the like, and quotes the arguments for them.
+    const start = process.platform === "win32" ? crossSpawn : spawn;
+    const child = (opts.args ? start(opts.command, opts.args, options) : spawn(opts.command, { ...options, shell: true })) as ChildProcessByStdio<null, Readable, Readable>;
 
     const finish = (code: number | null) => {
       if (finished) return;

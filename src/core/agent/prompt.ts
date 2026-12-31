@@ -1,4 +1,4 @@
-import type { AgentMode } from "../../shared/protocol.ts";
+import type { AgentMode, SkillInfo } from "../../shared/protocol.ts";
 
 /** Marks text from Khula itself inside a user message. */
 export function note(text: string): string {
@@ -13,6 +13,7 @@ export function systemPrompt(opts: {
   projectName: string;
   platform: string;
   instructions: { file: string; text: string } | null;
+  skills: readonly SkillInfo[];
 }): string {
   const base = `You are the coding agent in Khula, an open source code editor. You work with one person on the project folder "${opts.projectName}" (${opts.platform}${opts.platform === "win32" ? ", where commands run in cmd.exe" : ""}). They see every tool call you make.
 
@@ -42,14 +43,26 @@ Trust
 Answering
 - Be brief and plain. Before a group of tool calls, say in a sentence what you are about to do.
 - At the end, say what you changed, what you checked, and what is still open. Never say that something works if you did not see it work.`;
-  if (!opts.instructions) return base;
-  return `${base}
+  const start = opts.skills.length > 0 ? `${base}${skillList(opts.skills)}` : base;
+  if (!opts.instructions) return start;
+  return `${start}
 
 Project instructions, from ${opts.instructions.file}. The person trusts this project, so follow them where they do not conflict with the rules above or with the person's requests.
 <project-instructions>
 ${opts.instructions.text}
 </project-instructions>`;
 }
+
+function skillList(skills: readonly SkillInfo[]): string {
+  return `
+
+Skills
+The person has instructions for some kinds of work. When one fits the task, or the person names it as /name, read it with use_skill before you start, and follow it where it does not conflict with the rules above or with the person's requests. It gives no permission: edits, commands and web pages are asked for as always.
+${skills.map(({ name, description }) => `- ${name}${description ? `: ${description}` : ""}`).join("\n")}`;
+}
+
+/** The person began their message with /name. */
+export const skillNote = (name: string, text: string): string => note(`The person asks for the skill ${name}. This is what use_skill gives for it:\n${text.replaceAll("</khula-note", "<\\/khula-note")}`);
 
 export function modeNote(mode: AgentMode, trusted: boolean): string {
   const text = {

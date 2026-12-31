@@ -1,5 +1,6 @@
 import { z } from "zod";
-import type { Limits, McpServerConfig, Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
+import type { EditHook, Limits, McpServerConfig, Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
+import { splitCommand } from "./agent/hooks.ts";
 
 const none = z.object({});
 const filePath = z.string().max(4096);
@@ -21,6 +22,12 @@ export const rulesSchema: z.ZodType<PermissionRules> = z.object({
   allow: z.array(pattern).max(1000),
   deny: z.array(pattern).max(1000),
 });
+
+const oneLine = z.string().trim().min(1).max(1000).refine((value) => !/[\0\r\n]/.test(value), "It must be one line.");
+export const hooksSchema: z.ZodType<EditHook[]> = z.array(z.object({
+  files: oneLine,
+  command: oneLine.refine((value) => splitCommand(value) !== null, "Give a program and its arguments. Each quote needs an end."),
+})).max(20);
 
 const baseUrl = z.url({ protocol: /^https?$/ }).max(2000).optional();
 export const modelConfigSchema: z.ZodType<ModelConfig> = z.object({
@@ -79,6 +86,8 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "project.forgetRecent": z.object({ root: z.string().min(1).max(4096) }),
   "project.trust": z.object({ trusted: z.boolean() }),
   "project.setRules": rulesSchema,
+  "project.setHooks": hooksSchema,
+  "project.skills": none,
 
   "fs.list": z.object({ path: filePath }),
   "fs.read": z.object({ path: filePath }),

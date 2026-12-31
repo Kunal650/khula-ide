@@ -10,8 +10,8 @@ const MAX_SHOWN = 20;
 const MAX_MESSAGE = 600;
 
 export interface EditCheck {
-  /** Call after saving. Text for the end of the tool result, or "". */
-  written(): Promise<string>;
+  /** Call after saving, with the text that is in the file now. Text for the end of the tool result, or "". */
+  written(now: string): Promise<string>;
   end(): void;
 }
 
@@ -32,8 +32,8 @@ export async function checkEdit(
     const old = before === null ? [] : await errors(before, opts);
     return {
       end,
-      written: async () => {
-        const now = await errors(after, { ...opts, written: true }).catch(() => null);
+      written: async (text) => {
+        const now = await errors(text, { ...opts, written: true }).catch(() => null);
         if (!now) return "";
         const found = old ? added(old, now) : now;
         if (found.length === 0) return "";

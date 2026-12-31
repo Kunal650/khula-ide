@@ -14,7 +14,8 @@ import { nextRegion, showView, toggleAgent, toggleSide, toggleTerminal, workbenc
 import { followActivity, openActivity } from "./panels/activity.ts";
 import { renameSymbol } from "./panels/changes.ts";
 import { focusRequest } from "./panels/agent.ts";
-import { focusComposer, mentionCurrent } from "./panels/composer.ts";
+import { focusComposer, mentionCurrent, useSkill } from "./panels/composer.ts";
+import { pickSkill } from "./panels/skills.ts";
 import { activePath, closeTab, focusEditor, hasActiveFile, openFile, saveActive, stepTab } from "./panels/editor.ts";
 import { newFile, revealInTree } from "./panels/files.ts";
 import { openBranches, sync } from "./panels/git.ts";
@@ -98,6 +99,7 @@ register(
   command("focus-editor", "Go to the editor", focusEditor, { enabled: hasProject }),
   command("focus-composer", "Write to the agent", () => { toggleAgent(true); focusComposer(); }, { keys: "Mod+L", enabled: hasProject }),
   command("mention", "Mention the open file or selection to the agent", () => { toggleAgent(true); mentionCurrent(); }, { enabled: hasActiveFile }),
+  command("skill", "Use a skill in your message", () => { toggleAgent(true); void pickSkill(useSkill); }, { enabled: hasProject }),
   command("review", "Go to the request that needs approval", () => { toggleAgent(true); focusRequest(); }, { enabled: () => Boolean(store.state.session?.pending.length) }),
   command("new-session", "New agent session", () => { toggleAgent(true); newSession(); focusComposer(); }, { enabled: hasProject }),
   command("stop", "Stop the agent", () => void stop(), { enabled: () => store.state.session?.running ?? false }),

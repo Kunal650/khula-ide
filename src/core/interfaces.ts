@@ -52,6 +52,8 @@ export interface AgentDeps {
   mcp: McpHub;
   /** Null in untrusted projects, and for files without language support. */
   checkFile(path: string): TypeCheck | null;
+  /** Folders with the skills of the person. */
+  personalSkills: readonly string[];
   /** Asks only the server of this address, and refuses those of this computer's own network. */
   readPage(url: URL, options: PageOptions): Promise<WebPage>;
   /** Environment for child processes: provider keys and the core token removed. */

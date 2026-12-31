@@ -1,4 +1,7 @@
+import { homedir } from "node:os";
+import path from "node:path";
 import { CoreError, type Method, type Methods, type ProjectInfo, type Settings } from "../shared/protocol.ts";
+import { findSkills } from "./agent/skills.ts";
 import { childEnv } from "./child-env.ts";
 import type { Client, ClientHub } from "./clients.ts";
 import type { AgentDeps, AgentService } from "./interfaces.ts";
@@ -28,6 +31,8 @@ export interface CoreOptions {
   onProjectOpened?: (root: string) => void;
   /** Where the sample project goes. Default: in the user's home folder. */
   sampleDir?: string;
+  /** Default: those in the user's home folder. */
+  personalSkills?: string[];
 }
 
 type SessionMethod = Extract<Method, `session.${string}`>;
@@ -40,6 +45,7 @@ export class Core {
   readonly #options: CoreOptions;
   readonly #terminals = new Terminals(childEnv);
   readonly #agent: AgentService;
+  readonly #personalSkills: readonly string[];
   readonly #mcp: McpService;
   #project: Project | null = null;
   /** Of the open project. Starts nothing by itself. */
@@ -49,6 +55,7 @@ export class Core {
 
   constructor(options: CoreOptions) {
     this.#options = options;
+    this.#personalSkills = options.personalSkills ?? [".agents", ".claude"].map((name) => path.join(homedir(), name, "skills"));
     this.#mcp = new McpService({
       state: options.state,
       keys: options.keys,
@@ -73,6 +80,7 @@ export class Core {
       mcp: this.#mcp,
       checkFile: (path) => (this.#project?.trusted ? this.#language?.check(path) ?? null : null),
       readPage,
+      personalSkills: this.#personalSkills,
       childEnv,
     });
     void this.#deleteOld();
@@ -212,6 +220,17 @@ export class Core {
       const project = this.#open();
       await this.#options.state.updateProject(project.root, (record) => ({ ...record, rules }));
       return project.info();
+    },
+
+    "project.setHooks": async (hooks) => {
+      const project = this.#open();
+      await this.#options.state.updateProject(project.root, (record) => ({ ...record, hooks }));
+      return project.info();
+    },
+    "project.skills": async () => {
+      const project = this.#project;
+      const found = await findSkills({ personal: this.#personalSkills, project: project?.trusted ? project.root : null });
+      return found.map(({ dir: _, ...skill }) => skill);
     },
 
     "fs.list": ({ path }) => this.#open().files.list(path),

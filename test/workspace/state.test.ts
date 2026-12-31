@@ -20,7 +20,7 @@ test("projects are untrusted until the user says otherwise", async () => {
   const mode = (file: string) => (process.platform === "win32" ? null : statSync(file).mode & 0o777);
   expect(mode(dir) ?? 0o700).toBe(0o700);
   expect(store.model).toEqual(DEFAULT_MODEL);
-  expect(store.project("/p")).toEqual({ trusted: false, rules: { allow: [], deny: [] } });
+  expect(store.project("/p")).toEqual({ trusted: false, rules: { allow: [], deny: [] }, hooks: [] });
   await store.updateProject("/p", (record) => ({ ...record, trusted: true }));
   expect(mode(path.join(dir, "projects.json")) ?? 0o600).toBe(0o600);
   const again = await StateStore.open(dir);

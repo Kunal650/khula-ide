@@ -1,5 +1,5 @@
 /** Model, key, MCP servers, rules, trust and looks. */
-import type { ModelConfig, ProviderId, Settings } from "../../shared/protocol.ts";
+import type { EditHook, ModelConfig, ProviderId, Settings } from "../../shared/protocol.ts";
 import { sameModel, serverOf } from "../../shared/models.ts";
 import { setTrust } from "../app.ts";
 import { fill, h, uid } from "../lib/dom.ts";
@@ -18,6 +18,7 @@ import { placeOf } from "./models.ts";
 import { wideText } from "./trust.ts";
 import { updateSection } from "./updates.ts";
 import { closeMcpSection, mcpSection } from "./mcp.ts";
+import { skillsSection } from "./skills.ts";
 
 const SUGGESTED = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
 const PRESETS = [
@@ -188,6 +189,13 @@ function projectSection(): HTMLElement | null {
   const allow = h("textarea", { rows: 4, spellcheck: "false", value: project.rules.allow.join("\n") });
   const deny = h("textarea", { rows: 4, spellcheck: "false", value: project.rules.deny.join("\n") });
   const rules = outcome();
+  const hooks = h("textarea", { rows: 3, spellcheck: "false", value: project.hooks.map(({ files, command }) => `${files}: ${command}`).join("\n"), placeholder: "*.ts, *.tsx: npx prettier --write {file}" });
+  const hooksStatus = outcome();
+  const readHooks = (): EditHook[] => lines(hooks.value).map((line) => {
+    const [, files, command] = /^(.+?):\s+(.+)$/.exec(line) ?? [];
+    if (!files || !command) throw new Error(`Write the files, a colon and a space, and then the command: ${line}`);
+    return { files, command };
+  });
   const trust = h("input", { type: "checkbox", id: uid("trust"), checked: project.trusted, onchange: async () => {
     trust.disabled = true;
     await setTrust(trust.checked);
@@ -208,7 +216,14 @@ function projectSection(): HTMLElement | null {
     } },
       h("p", { class: "hint-text" }, "Rules, one per line. ", h("code", null, "npm test"), " matches exactly that; ", h("code", null, "npm run *"), " matches anything that starts with it. For MCP tools, write ", h("code", null, "mcp:server/tool"), " or ", h("code", null, "mcp:server/*"), " for all of a server\u2019s tools. For web pages, write ", h("code", null, "web:docs.example.com"), " or ", h("code", null, "web:*.example.com"), ". Deny wins over allow."),
       h("div", { class: "columns" }, field("Run without asking", allow), field("Never run", deny)),
-      h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save rules"), rules.element)));
+      h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save rules"), rules.element)),
+    h("form", { onsubmit: (event) => {
+      event.preventDefault();
+      void hooksStatus.run(async () => store.set({ project: await rpc.call("project.setHooks", readHooks()) }), "Commands saved.");
+    } },
+      field("Run after the agent edits a file, one per line", hooks, ["For example a formatter: ", h("code", null, "*.go: gofmt -w {file}"),
+        ". The files are given as in .gitignore, and ", h("code", null, "{file}"), " is the full path. These run without asking, only in a trusted folder. Each is a program with its arguments: signs such as ", h("code", null, "&&"), " and ", h("code", null, "|"), " do nothing."]),
+      h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save commands"), hooksStatus.element)));
 }
 
 function limitsSection(): HTMLElement {
@@ -281,5 +296,5 @@ export function openSettings(): void {
   });
   const model = modelSection(settings, key.show, check.run);
   model.checkSlot.append(check.element);
-  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), projectSection(), limitsSection(), editorSection(), looksSection(), updateSection()], onClose: closeMcpSection });
+  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), skillsSection(), projectSection(), limitsSection(), editorSection(), looksSection(), updateSection()], onClose: closeMcpSection });
 }

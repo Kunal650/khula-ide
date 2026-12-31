@@ -14,6 +14,7 @@ import { currentMode, projectSwitched, store } from "../state.ts";
 import { currentReference } from "./editor.ts";
 import { chooseModel } from "./models.ts";
 import { openSettings } from "./settings.ts";
+import { pickSkill } from "./skills.ts";
 
 export const MODES: { id: AgentMode; name: string; meaning: string }[] = [
   { id: "ask", name: "Ask", meaning: "Asks before every edit and command." },
@@ -128,6 +129,14 @@ export function mentionCurrent(): void {
   input.setSelectionRange(input.value.length, input.value.length);
 }
 
+/** Begins the message with the name of a skill, and keeps what was written. */
+export function useSkill(name: string): void {
+  input.value = name + input.value.replace(/^\/[\w.-]*\s*/, "");
+  grow();
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
 export function focusModes(): void {
   modes.querySelector<HTMLElement>("[tabindex='0']")?.focus();
 }
@@ -160,7 +169,11 @@ export function composer(): HTMLElement {
   const sendButton = h("button", { type: "submit", class: "send", "aria-label": "Send", title: "Send (Enter)" }, icon("send"));
   const stopButton = h("button", { type: "button", class: "send stop", "aria-label": "Stop the agent", title: "Stop the agent", onclick: () => void stop() }, icon("stop"), "Stop");
 
-  input.addEventListener("input", grow);
+  input.addEventListener("input", (event) => {
+    grow();
+    // Only when it is typed as the first character: a pasted path is no question for skills.
+    if (input.value === "/" && (event as InputEvent).inputType === "insertText") void pickSkill(useSkill, true);
+  });
   input.addEventListener("paste", (event) => {
     const files = [...event.clipboardData?.files ?? []];
     // Word processors put a picture of the text beside the text.

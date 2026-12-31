@@ -942,6 +942,52 @@ await flow("settings", { mock: { ...opened, hasKey: false } }, async (page, mock
   assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes("sk-secret"));
 });
 
+await flow("settings: commands after edits, and skills", { mock: opened }, async (page, mock) => {
+  await page.getByText("What are we building?").waitFor();
+  const input = page.getByLabel("Message to the agent");
+  await input.click();
+  await page.keyboard.type("/");
+  const picker = page.getByRole("dialog", { name: "Use a skill" });
+  await picker.getByText("How to <b>release</b>").waitFor();
+  await shoot(page, "skills-dark");
+  await page.keyboard.type("rel");
+  await until(async () => await picker.getByRole("option").count() === 1, "the list is narrowed");
+  await page.keyboard.press("Enter");
+  await until(async () => await input.inputValue() === "/release ", "the message begins with the skill");
+  await page.keyboard.type("1.2");
+  assert.equal(await input.inputValue(), "/release 1.2");
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByText("How to <b>release</b>").waitFor();
+  const hooks = dialog.getByLabel("Run after the agent edits a file");
+  await hooks.fill("no command");
+  await dialog.getByRole("button", { name: "Save commands" }).click();
+  await dialog.getByText(/Write the files, a colon and a space/).waitFor();
+  assert.equal(mock.lastCall("project.setHooks"), undefined);
+  await hooks.fill("*.ts, *.tsx: npx prettier --write {file}\n\n*.go: gofmt -w {file}");
+  await dialog.getByRole("button", { name: "Save commands" }).click();
+  await dialog.getByText("Commands saved.").waitFor();
+  assert.deepEqual(mock.lastCall("project.setHooks"), [{ files: "*.ts, *.tsx", command: "npx prettier --write {file}" }, { files: "*.go", command: "gofmt -w {file}" }]);
+  await hooks.scrollIntoViewIfNeeded();
+  await shoot(page, "settings-hooks-dark");
+});
+
+await flow("agent: a web page is asked for by address", { mock: opened }, async (page, mock) => {
+  await page.getByText("What are we building?").waitFor();
+  await send(page, "read the web guide");
+  const card = page.getByRole("region").filter({ hasText: "docs.example.com" }).first();
+  await card.getByText("<b>API</b>").waitFor();
+  await card.getByText("Contains characters that are normally invisible").waitFor();
+  await page.waitForTimeout(600);
+  await shoot(page, "web-card-dark");
+  await card.getByRole("button", { name: /always/i }).click();
+  await until(() => mock.lastCall("session.reply")?.reply.decision === "allow-always", "the reply is sent");
+  const plain = page.getByRole("region").filter({ hasText: "plain.example.com" }).first();
+  await plain.getByRole("button", { name: /^Deny/ }).click();
+  await page.keyboard.press("Enter");
+  await until(() => mock.lastCall("session.reply").reply.decision === "deny", "the denial is sent");
+});
+
 await flow("a wrong address or key is explained in Settings", { mock: { ...opened, hasKey: false } }, async (page, mock) => {
   await button(page, "Connect a model").click();
   const dialog = page.getByRole("dialog", { name: "Settings" });
@@ -1155,7 +1201,7 @@ await flow("MCP servers in settings", { mock: opened }, async (page, mock) => {
   await row.getByRole("button", { name: "Remove tracker" }).click();
   await button(page, "Remove server").click();
   await until(() => mock.lastCall("mcp.remove")?.name === "tracker", "the server is removed");
-  await until(async () => await dialog.locator(".mcp-server").count() === 1, "it leaves the list");
+  await until(async () => await dialog.locator(".mcp-server:not(.skill)").count() === 1, "it leaves the list");
   assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes("tok-secret"));
 });
 

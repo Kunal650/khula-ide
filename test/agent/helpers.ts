@@ -175,7 +175,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
   const h = {
     root,
     dataDir: path.join(base, "data"),
-    project: { root, name: "project", trusted: options.trusted ?? true, tooWide: null, instructionsFile: null, rules: { allow: [], deny: [] } },
+    project: { root, name: "project", trusted: options.trusted ?? true, tooWide: null, instructionsFile: null, rules: { allow: [], deny: [] }, hooks: [] },
     model: { provider: "openai-compatible", model: "fake-model", baseUrl: "http://fake.test/v1" },
     keys: {},
     limits: { spendUsd: null, keepDays: null },
@@ -203,6 +203,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
       },
     },
     checkFile: (file) => (h.project.trusted ? h.checkFile(file) : null),
+    personalSkills: [path.join(base, "home", "skills")],
     readPage: (url, options) => h.readPage(url, options),
     childEnv: () => ({ PATH: process.env.PATH, KHULA_TEST: "yes" }),
   };

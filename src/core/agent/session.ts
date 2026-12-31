@@ -21,7 +21,8 @@ import { Processes } from "./processes.ts";
 import { type ActionHost, type Outcome, type Question, describeProcess, editFile, executeCommand, startProcess, readForModel, readWeb, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
-import { continuation, modeNote, note, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
+import { findSkills, type Skill, skillText } from "./skills.ts";
+import { continuation, modeNote, note, skillNote, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
 import { isSecretFile } from "../../shared/secret-files.ts";
 import { ActivityLog, type Checkpoint, closeToolCalls, type SessionData, sessionDir, writeAtomic } from "./store.ts";
 import { parseTool, runReadTool, type ToolInput, toolSpecs, toolTitle } from "./tools.ts";
@@ -136,8 +137,9 @@ export class AgentSession {
     data.updatedAt = new Date().toISOString();
     if (!data.transcript.some((item) => item.type === "user")) data.title = titleFrom(text) || titleFrom(files[0]?.name ?? "") || "Image";
     this.#system = null;
+    const skill = await this.#skillFor(text);
     // Notes first: they are about what came before.
-    const parts = [...this.#takeNotes(), ...this.#takeWaiting()];
+    const parts = [...this.#takeNotes(), ...this.#takeWaiting(), ...skill];
     // A new image is worth a new try: the last one may have been the problem.
     if (images.length > 0) data.noImagesAt = "";
     data.lastRequest = joined(data.lastRequest, text);
@@ -350,6 +352,28 @@ export class AgentSession {
     this.#emitStatus();
   }
 
+  /** Looks for skills, and reads the one that the message begins with, as in "/release 1.2". */
+  async #skillFor(text: string): Promise<UserPart[]> {
+    this.#skills = await findSkills({ personal: this.#deps.personalSkills, project: this.#project().trusted ? this.root : null });
+    const name = /^\/([\w.-]+)(?=\s|$)/.exec(text.trimStart())?.[1]?.toLowerCase();
+    const skill = this.#usableSkills().find((other) => other.name.toLowerCase() === name);
+    if (!skill) return [];
+    try {
+      const read = await skillText(skill);
+      this.data.newFiles.push(`(skill ${skill.name})`);
+      return [{ type: "text", text: skillNote(skill.name, read) }];
+    } catch (error) {
+      this.#notice("error", `The skill ${skill.name} could not be read: ${errorText(error)}`);
+      return [];
+    }
+  }
+
+  /** Those of the project end with its trust, also in the middle of a turn. */
+  #usableSkills(): Skill[] {
+    const { trusted } = this.#project();
+    return this.#skills.filter(({ from }) => trusted || from === "personal");
+  }
+
   /** The tools of this turn. A message sent right after start waits for the servers. */
   async #offerMcp(signal: AbortSignal): Promise<void> {
     const { mcp } = this.#deps;
@@ -521,12 +545,14 @@ export class AgentSession {
   }
 
   #toolSpecs(): ToolSpec[] {
-    return [...toolSpecs(this.data.offersPlan), ...this.#mcp.specs];
+    return [...toolSpecs(this.data.offersPlan, this.#skills.length > 0), ...this.#mcp.specs];
   }
 
   #lastRawKey = "";
   /** Pages read lately, so that the rest of a long one needs no second visit. */
   readonly #pages = new Map<string, WebPage>();
+  /** Changes only from one send to the next. */
+  #skills: Skill[] = [];
   #toldSlow = false;
   #toldNoPrice = false;
 
@@ -610,7 +636,7 @@ export class AgentSession {
         this.#notice("error", `The project instructions in ${instructionsFile} could not be read: ${errorText(error)}`);
       }
     }
-    const text = systemPrompt({ projectName: name, platform: process.platform, instructions });
+    const text = systemPrompt({ projectName: name, platform: process.platform, instructions, skills: this.#usableSkills() });
     this.#system = { trusted, text };
     return text;
   }
@@ -769,6 +795,14 @@ export class AgentSession {
         if (outcome.status === "done") this.data.newCommands.push(`(web page ${this.#redact(tool.input.url)})`);
         return outcome;
       }
+      case "use_skill": {
+        const { name, file } = tool.input;
+        const skill = this.#usableSkills().find((other) => other.name.toLowerCase() === name.replace(/^\//, "").toLowerCase());
+        if (!skill) throw new CoreError("not-found", `There is no skill "${name}". Skills: ${this.#usableSkills().map((other) => other.name).join(", ") || "none"}.`);
+        const output = await skillText(skill, file);
+        this.data.newFiles.push(`(skill ${skill.name}${file ? `: ${file}` : ""})`);
+        return { status: "done", output };
+      }
       case "check_file":
         return checkNow(this.#host(signal), tool.input.path);
       case "read_file": {
@@ -802,6 +836,7 @@ export class AgentSession {
       decided: (decision, by, what) => this.#record("permission", `${decision === "allow" ? "Allowed" : "Denied"} by ${by}: ${what}`, { decision, by }),
       notice: async (level, text) => this.#notice(level, text),
       sending: ({ server, name }, input) => this.#record("tool", `Sent input to the MCP server ${server} (${name})`, { server, tool: name, input }),
+      ran: (what, detail) => this.#record("tool", what, detail),
       checkpoint: (file, original) => this.#checkpoint(file, original),
     };
   }
