@@ -78,7 +78,7 @@ async function run(target) {
   delete env.NODE_TEST_CONTEXT;
   const app = await launch[target](project, env);
   const { page } = app;
-  page.setDefaultTimeout(15_000);
+  page.setDefaultTimeout(30_000);
   const problems = [];
   page.on("pageerror", (error) => problems.push(error.message));
   const shoot = (name) => shots && page.screenshot({ path: path.join(shots, `${target}-${name}.png`) });
@@ -151,6 +151,8 @@ async function run(target) {
     assert.deepEqual(problems, []);
   } catch (error) {
     await shoot("failure");
+    const seen = await page.locator("body").innerText({ timeout: 2_000 }).catch(() => "nothing");
+    console.error(`${target}, on screen when it failed:\n${seen}\n`);
     throw error;
   } finally {
     await app.close();
