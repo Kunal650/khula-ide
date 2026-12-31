@@ -123,6 +123,13 @@ await flow("native folder picker", { init: () => { window.khulaDesktop = { pickF
 });
 
 await flow("files: tree, edit, save, create, rename, delete", { mock: opened }, async (page, mock) => {
+  // With nothing picked, a new folder goes to the top, not into the first one.
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  assert.equal(await page.locator("[role=treeitem][aria-selected=true]").count(), 0);
+  await button(page, "New folder").click();
+  await page.getByLabel("Folder name").fill("top");
+  await page.keyboard.press("Enter");
+  await until(() => mock.lastCall("fs.create")?.path === "top", "the folder is made at the top");
   await page.getByRole("treeitem", { name: "src" }).click();
   await page.getByRole("treeitem", { name: "price.ts" }).waitFor();
   // Keyboard: down past "ui" to price.ts, Enter opens it.

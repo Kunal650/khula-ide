@@ -52,7 +52,9 @@ function render(): void {
   if (tree.querySelector(".tree-input:focus") && draft) return;
   const hadFocus = tree.contains(document.activeElement);
   const list = rows();
-  if (!list.some((row) => row.entry.path === selected)) selected = list[0]?.entry.path ?? "";
+  // Nothing is selected until the person picks a row, so that a new file or
+  // folder does not land inside whichever folder happens to come first.
+  if (!list.some((row) => row.entry.path === selected)) selected = "";
   const out: HTMLElement[] = [];
   if (draft?.kind === "new" && draft.parent === "") out.push(draftRow(draft, 0));
   for (const row of list) {
@@ -64,13 +66,15 @@ function render(): void {
     out.push(h("p", { class: "empty" }, "This folder is empty. Create a file to start, or ask the agent to set something up."));
   }
   fill(tree, out);
+  // The Tab key still needs one row to land on.
+  if (!selected) tree.querySelector<HTMLElement>("[role=treeitem]")?.setAttribute("tabindex", "0");
   const input = tree.querySelector<HTMLInputElement>(".tree-input");
   if (input) {
     input.focus();
     const dot = draft?.kind === "rename" && draft.entry.type === "file" ? input.value.lastIndexOf(".") : -1;
     input.setSelectionRange(0, dot > 0 ? dot : input.value.length);
   } else if (hadFocus) {
-    focusRow(selected);
+    focusRow(selected || (list[0]?.entry.path ?? ""));
   }
 }
 
@@ -275,7 +279,10 @@ export function filesPanel(): HTMLElement {
   tree.addEventListener("click", (event) => {
     const row = (event.target as Element).closest<HTMLElement>("[role=treeitem]");
     const path = row?.dataset["path"];
-    if (!row || path === undefined) return;
+    if (!row || path === undefined) {
+      if (event.target === tree) { selected = ""; render(); }
+      return;
+    }
     focusRow(path);
     if (row.dataset["type"] === "dir") void toggle(path); else void openFile(path);
   });
@@ -287,6 +294,10 @@ export function filesPanel(): HTMLElement {
     menuFor(entry, { x: event.clientX, y: event.clientY });
   });
   tree.addEventListener("keydown", onKey);
+  tree.addEventListener("focusin", (event) => {
+    const path = (event.target as HTMLElement).dataset["path"];
+    if (path !== undefined && path !== selected) focusRow(path);
+  });
 
   filesChanged.on((paths) => {
     if (paths.length > 200 || paths.some((path) => path === "" || path === ".")) return void reloadAll();
