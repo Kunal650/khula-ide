@@ -236,7 +236,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
   h.id = (await h.service["session.create"]({})).id;
   onCleanup(async () => {
     await h.service.shutdown();
-    await rm(base, { recursive: true, force: true });
+    await rm(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   });
   return h;
 }
