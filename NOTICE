@@ -2,5 +2,7 @@ Khula
 Copyright 2026 The Khula contributors
 
 Licensed under the Apache License, Version 2.0.
-Licences of the libraries in the window are listed in
-dist/ui/third-party-licenses.md, which every build generates.
+Every build lists the licences of the libraries it contains in
+dist/ui/third-party-licenses.md (the window) and
+dist/core/third-party-licenses.md (the core).
+The licences of Electron and Chromium come with the installed app.

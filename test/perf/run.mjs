@@ -65,6 +65,7 @@ try {
   say("The window can be used", performance.now() - started);
   await page.getByRole("button", { name: "Trust this folder" }).click();
   await page.getByRole("treeitem", { name: "main.ts", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Dismiss message" }).click(); // It lies over the file.
 
   let from = performance.now();
   await page.getByRole("treeitem", { name: "main.ts", exact: true }).click();
@@ -107,7 +108,7 @@ try {
   await page.waitForTimeout(1500);
   await type("Typing while the agent writes", text);
   if (!streaming) console.log("(The agent had finished before the typing ended.)");
-  say("Memory of the core, in MB rather than", Number(execFileSync("ps", ["-o", "rss=", "-p", String(core.pid)])) / 1024);
+  if (process.platform === "linux") console.log(`Memory of the core: ${Math.round(Number(execFileSync("ps", ["-o", "rss=", "-p", String(core.pid)])) / 1024)} MB`);
 
   from = performance.now();
   await page.keyboard.press("Control+Shift+f");

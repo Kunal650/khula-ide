@@ -136,8 +136,8 @@ function operationPart(operation: GitOperation, conflicts: GitFile[]): HTMLEleme
     conflicts.length ? h("ul", null, conflicts.map(({ path }) => {
       const cut = path.lastIndexOf("/") + 1;
       return h("li", { class: "git-row git-conflict" },
-        h("button", { type: "button", class: "git-file", title: path, "aria-label": `${path}, in conflict. Open`, onclick: () => void openFile(path) },
-          h("span", { class: "git-state git-in", title: "in conflict" }, "!"), h("span", { class: "git-name" }, label(path.slice(cut))), h("small", null, label(path.slice(0, cut)))),
+        h("button", { type: "button", class: "git-file", title: path, "aria-label": `${path.slice(cut)} ${path.slice(0, cut)}, in conflict. Open`, onclick: () => void openFile(path) },
+          h("span", { "aria-hidden": "true", class: "git-state git-in", title: "in conflict", "data-letter": "!" }), h("span", { class: "git-name" }, label(path.slice(cut))), " ", h("small", null, label(path.slice(0, cut)))),
         h("button", { type: "button", class: "link", "aria-label": `Use the current version of ${path}`, title: "Use the current version of the whole file\u2026", onclick: () => void take(path, "current") }, "Current"),
         h("button", { type: "button", class: "link", "aria-label": `Use the incoming version of ${path}`, title: "Use the incoming version of the whole file\u2026", onclick: () => void take(path, "incoming") }, "Incoming"));
     })) : null,
@@ -206,9 +206,9 @@ function section(title: string, files: GitFile[], staged: boolean): HTMLElement 
       const [letter, word] = STATES[file.worktree === "?" || file.index === "?" ? "?" : staged ? file.index : file.worktree] ?? ["\u2022", "changed"];
       const cut = file.path.lastIndexOf("/") + 1;
       return h("li", { class: "git-row" },
-        h("button", { type: "button", class: "git-file", title: file.path, "aria-label": `${file.path}, ${word}. Show changes`, onclick: () => show(file, staged) },
-          h("span", { class: `git-state git-${word.split(" ")[0]}`, title: word }, letter),
-          h("span", { class: "git-name" }, label(file.path.slice(cut))), h("small", null, label(file.path.slice(0, cut)))),
+        h("button", { type: "button", class: "git-file", title: file.path, "aria-label": `${file.path.slice(cut)} ${file.path.slice(0, cut)}, ${word}. Show changes`, onclick: () => show(file, staged) },
+          h("span", { "aria-hidden": "true", class: `git-state git-${word.split(" ")[0]}`, title: word, "data-letter": letter }),
+          h("span", { class: "git-name" }, label(file.path.slice(cut))), " ", h("small", null, label(file.path.slice(0, cut)))),
         !staged && file.worktree !== " " ? h("button", {
           type: "button", class: "icon-button", "aria-label": `Discard changes in ${file.path}`, title: "Discard changes\u2026", onclick: () => void discard(file),
         }, icon("undo", 14)) : null,

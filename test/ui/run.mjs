@@ -362,7 +362,7 @@ await flow("languages: restricted mode asks no server", { mock: { project: ROOT 
 await flow("git: diff, stage, commit", { mock: opened }, async (page, mock) => {
   await page.getByRole("treeitem", { name: "src" }).waitFor();
   await button(page, "Git").click();
-  await button(page, "src/tax.ts, modified. Show changes").click();
+  await button(page, "tax.ts src/, modified. Show changes").click();
   await page.locator(".monaco-diff-editor").waitFor();
   await page.getByText("last commit, against what is staged").waitFor();
   await until(async () => (await page.locator(".monaco-diff-editor").innerText()).includes("1.14"), "old text is in the diff");
@@ -443,7 +443,7 @@ await flow("git: a merge with conflicts is settled in the editor", { mock: opene
   assert.ok(await button(page, "Finish the merge").isDisabled());
   assert.ok(!(await page.getByLabel("Commit message").isVisible()));
 
-  await button(page, "src/price.ts, in conflict. Open").click();
+  await button(page, "price.ts src/, in conflict. Open").click();
   await page.getByText("2 places in conflict.").waitFor();
   await shoot(page, "git-conflict");
   await button(page, "Keep incoming").click();
@@ -599,6 +599,51 @@ await flow("limits: spending and old sessions", { mock: opened }, async (page, m
   await card.getByRole("button", { name: "Go on" }).click();
   await page.getByRole("log").getByText("Going on.").waitFor();
   assert.deepEqual(mock.lastCall("session.reply").reply, { decision: "allow" });
+});
+
+await flow("no accessibility faults that a machine can find", { mock: opened }, async (page) => {
+  const axe = await readFile(new URL("../../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
+  await page.evaluate(axe);
+  const faults = [];
+  const check = async (where) => {
+    await page.waitForTimeout(100);
+    const { violations } = await page.evaluate(() => window.axe.run({ exclude: [[".monaco-editor"], [".monaco-diff-editor"], [".xterm"]] }, { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] }));
+    for (const { id, help, nodes } of violations) faults.push(`${where}: ${id} (${help}): ${nodes.slice(0, 3).map((node) => `${node.html.slice(0, 160)} ${node.any[0]?.message ?? ""}`).join(" | ")}`);
+  };
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await check("start");
+  await openFromTree(page, "src", "price.ts");
+  await check("file");
+  await page.keyboard.press("Control+`");
+  await page.getByRole("tablist", { name: "Terminals" }).waitFor({ state: "attached" });
+  await until(async () => (await page.locator(".xterm-rows").innerText()).includes("basket"), "the terminal is there");
+  await check("terminal");
+  await button(page, "Git").click();
+  await button(page, "Show the history").click();
+  await page.getByText("Change number 59").waitFor();
+  await page.locator(".log-entry summary").first().click();
+  await check("git and history");
+  await button(page, "Search").click();
+  await check("search");
+  await send(page, "Count quantities");
+  await page.getByRole("region", { name: "Change this file?" }).waitFor();
+  await page.waitForTimeout(600);
+  await check("edit card");
+  await button(page, "Accept all").click();
+  await page.getByRole("region", { name: "Run this command?" }).waitFor();
+  await page.waitForTimeout(600);
+  await check("command card");
+  await page.keyboard.press("Control+Shift+p");
+  await check("commands");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+,");
+  await check("settings");
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ colorScheme: "light" });
+  await check("light theme");
+  await page.keyboard.press("Control+,");
+  await check("settings, light");
+  assert.deepEqual(faults, []);
 });
 
 await flow("first start: connect a model, then the sample project", { mock: { hasKey: false } }, async (page, mock) => {

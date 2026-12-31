@@ -40,6 +40,14 @@ numbers and sizes from it, builds the addresses itself, and compares the file wi
 Attached images are made smaller in the window and kept as files of the session (`agent/images.ts`). If a
 model server refuses them, the agent goes on without them and says so.
 
+Attached text files are part of the message itself, in the transcript and in what the model gets (`agent/files.ts`).
+
+Before each request the session compares its estimated cost with the person's limit and asks when it is reached.
+The answer is kept with the session, so neither a restart nor a new message gets around it.
+
+Git shows a merge, rebase, cherry-pick or revert that is under way as part of its status. A file in conflict is settled
+in the editor, which reads the markers Git put into it (`src/shared/git.ts`), or by taking one side as a whole.
+
 ## Where things are stored
 
 Settings, trust, rules, sessions, undo copies and activity logs are in

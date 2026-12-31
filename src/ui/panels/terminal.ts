@@ -2,7 +2,7 @@
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { fill, h, rovingKeys } from "../lib/dom.ts";
+import { fill, h, rovingKeys, uid } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
 import { errorCode, rpc } from "../lib/rpc.ts";
 import { load, save } from "../lib/storage.ts";
@@ -28,7 +28,8 @@ let starting = false;
 /** Output can arrive just before the answer that names its terminal. */
 const early = new Map<string, string[]>();
 
-const strip = h("div", { class: "tabs terminal-tabs", role: "tablist", "aria-label": "Terminals" });
+const tabList = h("div", { role: "tablist", "aria-label": "Terminals" });
+const strip = h("div", { class: "tabs terminal-tabs" });
 const host = h("div", { class: "terminal-host", role: "tabpanel", id: "terminal-body", "aria-label": "Terminal" });
 const addButton = h("button", {
   type: "button", class: "icon-button", "aria-label": "New terminal", title: "New terminal", onclick: () => void create(),
@@ -119,9 +120,12 @@ function closeAll(): void {
 function render(): void {
   const trusted = store.state.project?.trusted ?? false;
   addButton.disabled = !trusted;
-  fill(strip, sessions.map((session) => h("div", { class: `tab ${session === active ? "active" : ""}`, role: "presentation" },
+  const ids = sessions.map(() => uid("terminal-tab"));
+  tabList.setAttribute("aria-owns", ids.join(" "));
+  tabList.hidden = !ids.length;
+  fill(strip, tabList, sessions.map((session, i) => h("div", { class: `tab ${session === active ? "active" : ""}`, role: "presentation" },
     h("button", {
-      type: "button", role: "tab", class: "tab-main", "aria-selected": String(session === active), "aria-controls": "terminal-body",
+      type: "button", role: "tab", id: ids[i], class: "tab-main", "aria-selected": String(session === active), "aria-controls": "terminal-body",
       tabindex: session === active ? "0" : "-1", onclick: () => show(session),
     }, session.title, session.ended ? h("small", null, "ended") : null),
     h("button", { type: "button", class: "tab-close", "aria-label": `Close ${session.title}`, onclick: () => close(session) }, icon("close", 12)))));

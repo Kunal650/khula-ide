@@ -72,7 +72,7 @@ async function draw(commit: GitCommit, into: HTMLElement): Promise<void> {
             key: `commit:${commit.id}:${path}`, path, title: `${path.slice(path.lastIndexOf("/") + 1)} (${commit.id.slice(0, 7)})`,
             note: "before this commit, against after it", source: () => rpc.call("git.commitDiff", { id: commit.id, path }),
           }),
-        }, h("span", { class: `git-state git-${word.split(" ")[0]}`, title: word }, word[0]!.toUpperCase()), h("span", null, label(path))));
+        }, h("span", { "aria-hidden": "true", class: `git-state git-${word.split(" ")[0]}`, title: word, "data-letter": word[0]!.toUpperCase() }), h("span", null, label(path))));
       })),
       others ? h("p", null, `${files.length ? "It also changed" : "It changed"} ${others} ${others === 1 ? "file" : "files"} not shown here.`)
         : files.length ? null : h("p", null, "It changed no files."));

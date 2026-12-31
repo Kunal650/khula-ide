@@ -53,7 +53,12 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
   Prettier, Biome, Ruff or Black installed there.
 - **Images are sent as they are.** Khula cannot see a password in a screenshot. Drawing the image anew
   removes hidden data such as the place a photo was taken, not what the picture shows.
+- **Files you attach are sent whole.** Khula asks first when the name or a private key in it suggests a secret, and
+  notices nothing else.
+- **The spending limit is an estimate.** It uses Khula's price list, is checked before each request and so can be
+  passed by one, and does nothing for a model whose price is not known. Set a limit at your provider as well.
 - **Your model provider sees what is sent.** The activity log shows which files, and how many images.
 
-Session history, including file contents the agent read and images you attached, is stored unencrypted in
-your user data folder. Delete a session in the agent panel to remove it.
+Session history, including file contents the agent read and what you attached, is stored unencrypted in
+your user data folder. Delete a session in the agent panel to remove it, or have
+Khula delete those you have not used for some days, under Limits in Settings.

@@ -4,7 +4,7 @@ import type { FileContent } from "../../shared/protocol.ts";
 import { findConflicts, isConflict } from "../../shared/git.ts";
 import type { ConflictPlace } from "../../shared/git.ts";
 import { guards, setGit } from "../app.ts";
-import { fill, h, rovingKeys } from "../lib/dom.ts";
+import { fill, h, rovingKeys, uid } from "../lib/dom.ts";
 import { icon, mark } from "../lib/icons.ts";
 import type { IconName } from "../lib/icons.ts";
 import { follow, sendNow } from "../lib/language.ts";
@@ -60,7 +60,9 @@ let active: Tab | null = null;
 /** Bumped to drop results of opens that were overtaken by a project switch. */
 let era = 0;
 
-const strip = h("div", { class: "tabs", role: "tablist", "aria-label": "Open editors" });
+/** Owns the tabs only by reference, as the close buttons between them are no tabs. */
+const tabList = h("div", { role: "tablist", "aria-label": "Open editors" });
+const strip = h("div", { class: "tabs" });
 const bar = h("div", { class: "bar-slot" });
 const codeHost = h("div", { class: "code-host" });
 const diffHost = h("div", { class: "code-host" });
@@ -585,10 +587,18 @@ function renderMergeBar(tab: FileTab): void {
 
 // -------------------------------------------------------------------- tabs
 
+const tabIds = new WeakMap<Tab, string>();
+const tabIdOf = (tab: Tab): string => {
+  const id = tabIds.get(tab) ?? uid("tab");
+  tabIds.set(tab, id);
+  return id;
+};
+
 function renderTabs(): void {
   const focused = strip.contains(document.activeElement)
     ? (document.activeElement as HTMLElement).dataset["tab"] : undefined;
-  fill(strip, tabs.map((tab) => {
+  tabList.setAttribute("aria-owns", tabs.map((tab) => tabIdOf(tab)).join(" "));
+  fill(strip, tabList, tabs.map((tab) => {
     const selected = tab === active;
     const dirty = isDirty(tab);
     const name = titleOf(tab);
@@ -600,7 +610,7 @@ function renderTabs(): void {
       onauxclick: (event) => { if (event.button === 1) void closeTab(tab); },
     },
       h("button", {
-        type: "button", role: "tab", class: "tab-main", "data-tab": tab.id, "aria-selected": String(selected),
+        type: "button", role: "tab", id: tabIdOf(tab), class: "tab-main", "data-tab": tab.id, "aria-selected": String(selected),
         "aria-controls": "editor-body", tabindex: selected ? "0" : "-1",
         "aria-label": `${name}${state}`, title: tab.kind === "view" ? name : tab.path,
         onclick: () => void activate(tab),

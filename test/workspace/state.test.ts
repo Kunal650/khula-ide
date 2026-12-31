@@ -157,3 +157,13 @@ test("on Windows, replacing a file that is in use for a moment is tried again", 
   expect(calls).toBe(2);
   await expect(whileInUse(busy(99), "win32")).rejects.toThrow("EPERM"); // A real missing permission.
 });
+
+test("limits are kept, and a damaged file means that nothing is deleted", async () => {
+  const dir = tempDir();
+  const store = await StateStore.open(dir);
+  expect(store.limits).toEqual({ spendUsd: null, keepDays: null });
+  await store.setLimits({ spendUsd: 2, keepDays: 30 });
+  expect((await StateStore.open(dir)).limits).toEqual({ spendUsd: 2, keepDays: 30 });
+  writeFileSync(path.join(dir, "limits.json"), '{"spendUsd":2,"keepDays":-1}');
+  expect((await StateStore.open(dir)).limits.keepDays).toBeNull();
+});

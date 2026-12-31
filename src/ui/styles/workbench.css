@@ -88,6 +88,7 @@ button.branch:hover { background: var(--hover); }
 .git-operation .row { margin-top: var(--s2); }
 .git-conflict .git-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .git-conflict .link { flex: none; padding: 2px 5px; }
+.git-state::before { content: attr(data-letter); }
 .git-new, .git-added { color: var(--added); }
 .git-deleted, .git-in { color: var(--danger); }
 
@@ -99,7 +100,7 @@ button.branch:hover { background: var(--hover); }
 .tab-main { display: flex; align-items: center; gap: 6px; min-width: 0; height: 100%; padding: 0 2px 0 9px; border-radius: 7px; white-space: nowrap; }
 .tab-main span { overflow: hidden; text-overflow: ellipsis; }
 .tab-main .icon { color: var(--ink-3); }
-.tab-close { width: 22px; height: 22px; margin-inline: 1px 4px; border-radius: 5px; display: grid; place-items: center; color: var(--ink-3); }
+.tab-close { width: 24px; height: 24px; margin-inline: 0 3px; border-radius: 5px; display: grid; place-items: center; color: var(--ink-3); }
 .tab-close:hover { background: var(--raised); color: var(--ink); }
 .tab-close > * { grid-area: 1 / 1; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--clay); visibility: hidden; }

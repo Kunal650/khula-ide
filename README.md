@@ -8,7 +8,7 @@ and checks its work. Nothing changes until you approve it, everything it sends
 or does is in a log you can read, and one button undoes its edits: those of the
 last request, or all of them.
 
-> **Status: early alpha (0.5).** It works end to end in our tests. The tests use a
+> **Status: early alpha (0.6).** It works end to end in our tests. The tests use a
 > scripted stand-in for the model. Real models have done two small tasks: Gemini on
 > Windows, and Qwen 3.5 on an ordinary processor with the network off. More runs are needed. See
 > [what is tested](docs/TRANSPARENCY.md#what-has-and-has-not-been-tested).
@@ -18,10 +18,10 @@ last request, or all of them.
 - **Editor**: tabs, file tree, quick open, project search and replace with a preview, terminals, and settings for font size, tabs, wrapping, saving and formatting
 - **Language support**: errors, completion, hover help, go to definition and find references, rename in all files and format for TypeScript, JavaScript and Python. A project's own Prettier, Biome, Ruff or Black is used if it has one
 - **First start**: connect a model step by step, and try the agent on a small sample project
-- **Git**: stage, commit, discard, switch and create branches, push and pull
+- **Git**: stage, commit, discard, switch and create branches, push and pull, the history of a branch or a file, and merging with a choice for each conflict
 - **Agent**: streams its answer, reads, searches, edits files, runs commands, and can be stopped at any time. A message you send while it works is read before its next step. It sees the type errors its edits cause and can correct them
 - **Servers and watchers**: the agent can start one, read its output and stop it. You see what runs and can stop it too
-- **Images**: paste, drop or attach screenshots, for models that accept images
+- **Attachments**: paste, drop or attach text files and, for models that accept them, screenshots
 - **Notifications**: when the agent needs your answer or has finished while you are in another window
 - **Three modes**: *Ask* before every change (the default), *Plan* first, or *Auto-edit*
 - **Review**: accept or reject each change in an edit separately, with hidden characters made visible
@@ -29,6 +29,7 @@ last request, or all of them.
 - **Passwords and keys**: files such as `.env` or a private key are read only after you say yes, in every mode, and are left out of the agent's searches
 - **Undo**: takes back the last request, or every edit of the agent (not the side effects of commands)
 - **Your model**: Claude with your own key, or any OpenAI-compatible server, including local ones such as Ollama and LM Studio. Save several and switch between them in the chat
+- **Limits**: have the agent stop and ask when a session has cost a certain amount, and have sessions deleted that you have not used for some time
 - **Activity log**: what was sent to which server, every decision, exportable as JSON. An estimate of the cost for Claude, Gemini and OpenAI models
 - **Updates**: Khula looks for a new version when you ask, or at each start if you turn that on, and checks its checksum
 - **Restricted mode**: a folder you have not trusted cannot run anything
@@ -80,7 +81,7 @@ Put instructions for the agent in an `AGENTS.md` file at the root of your projec
 
 ## Not there yet
 
-- Git history and merge conflicts, and languages other than TypeScript, JavaScript and Python
+- Languages other than TypeScript, JavaScript and Python
 - Sign-in (OAuth) for remote MCP servers, the Agent Client Protocol, hooks and subagents
 - Extensions
 - Signed installers

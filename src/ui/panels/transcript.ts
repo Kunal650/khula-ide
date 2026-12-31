@@ -106,7 +106,18 @@ function place(item: TranscriptItem): void {
   if (hadFocus) next.querySelector("summary")?.focus();
 }
 
+/** An answer is drawn as a whole each time, so drawing it for every word would hold up typing. */
+const DRAW_EVERY_MS = 90;
+let drawnAt = 0;
+let later: ReturnType<typeof setTimeout> | undefined;
+const flushSoon = (): void => {
+  const left = drawnAt + DRAW_EVERY_MS - performance.now();
+  if (left <= 0) return flush();
+  later ??= setTimeout(() => { later = undefined; flush(); }, left);
+};
+
 const flush = perFrame(() => {
+  drawnAt = performance.now();
   for (const item of waiting.values()) place(item);
   waiting.clear();
   stickToEnd();
@@ -127,7 +138,7 @@ export function transcriptView(scrollContainer: HTMLElement): HTMLElement {
       scrollToEnd();
     } else {
       waiting.set(change.id, change);
-      flush();
+      flushSoon();
     }
   });
   store.watch((s) => [s.session?.pending.length ?? 0], () => {
