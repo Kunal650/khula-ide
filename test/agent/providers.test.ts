@@ -334,6 +334,18 @@ describe("a session over HTTP", () => {
     expect(s.seen[1]!.body.messages.at(-1)).toEqual({ role: "tool", tool_call_id: "a", content: "Created a.txt." });
   });
 
+  test("says that a busy server is being tried again", async () => {
+    const busy: Handler = (_, res) => res.writeHead(503, { "retry-after-ms": "10" }).end("{}");
+    const s = await server(busy, openai(delta({ content: "Hi" }, "stop")));
+    const h = await harness({ real: true });
+    h.model = { provider: "openai-compatible", model: "m", baseUrl: `${s.url}/v1` };
+    const { transcript } = await h.run();
+    expect(transcript.slice(-2)).toMatchObject([
+      { type: "notice", level: "info", text: expect.stringContaining("busy or has a problem (503). Trying again") },
+      { type: "assistant", text: "Hi" },
+    ]);
+  });
+
   test("a limit says why, without a Google key", async () => {
     const other = `AIza${"x".repeat(35)}`;
     const s = await server(fail(429, { error: { message: `Quota exceeded for ${other}` } }));

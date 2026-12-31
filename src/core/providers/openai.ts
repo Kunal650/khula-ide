@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import { fromStatus, isOverflowText, publicUrl, redact } from "./errors.ts";
+import { MAX_SDK_RETRIES, reportingFetch } from "./retries.ts";
 import {
   ProviderError,
   type Message, type ModelProvider, type ModelRequest, type ModelResponse, type StopReason, type ToolCall,
@@ -30,7 +31,10 @@ export function createOpenAiProvider(opts: {
     throw new ProviderError("bad-request", "The address of the model server in Settings is not a valid URL.");
   }
   const endpoint = publicUrl(baseURL);
+  const retries = reportingFetch();
   const client = new OpenAI({
+    fetch: retries.fetch,
+    maxRetries: MAX_SDK_RETRIES,
     // Local servers ignore the key, but the SDK insists on one.
     apiKey: key || "no-key",
     adminAPIKey: null,
@@ -44,6 +48,7 @@ export function createOpenAiProvider(opts: {
     endpoint,
     async stream(request) {
       const progress = { started: false };
+      retries.listen(request.onRetry);
       try {
         return await run(client, model, request, progress);
       } catch (error) {

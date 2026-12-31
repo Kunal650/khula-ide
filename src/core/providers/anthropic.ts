@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { fromStatus, redact } from "./errors.ts";
 import { costUsd } from "./prices.ts";
+import { MAX_SDK_RETRIES, reportingFetch } from "./retries.ts";
 import {
   ProviderError,
   type Message, type ModelProvider, type ModelRequest, type ModelResponse, type StopReason, type TokenUsage,
@@ -46,12 +47,14 @@ export function createAnthropicProvider(opts: {
   const baseURL = opts.baseUrl ?? DEFAULT_URL;
   // Everything the SDK would otherwise take from the environment is set here,
   // so a stray variable cannot redirect requests or turn on its logging.
-  const client = new Anthropic({ apiKey: key, baseURL, logLevel: "off", openTelemetry: false });
+  const retries = reportingFetch();
+  const client = new Anthropic({ fetch: retries.fetch, maxRetries: MAX_SDK_RETRIES, apiKey: key, baseURL, logLevel: "off", openTelemetry: false });
 
   return {
     endpoint: baseURL,
     async stream(request) {
       const progress = { started: false };
+      retries.listen(request.onRetry);
       try {
         return await run(client, model, request, progress);
       } catch (error) {

@@ -403,7 +403,13 @@ export class AgentSession {
       provider: config.provider, model: config.model, baseUrl, purpose, messages: messages.length, files, commandOutputs,
     });
 
-    const response = await abortable(provider.stream({ system, messages, tools, signal, onText }), signal);
+    const onRetry = (reason: string): void => {
+      if (signal.aborted) return;
+      const text = `The model server ${reason}. Trying again, which can take a minute.`;
+      this.#notice("info", text);
+      void this.#record("error", text, { retrying: true });
+    };
+    const response = await abortable(provider.stream({ system, messages, tools, signal, onText, onRetry }), signal);
 
     this.#lastRawKey = rawKey;
     const { usage } = response;

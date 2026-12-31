@@ -53,6 +53,8 @@ export interface ModelRequest {
   tools: ToolSpec[];
   signal: AbortSignal;
   onText: (delta: string) => void;
+  /** Called when the server failed and the request is about to be repeated. */
+  onRetry?: (reason: string) => void;
 }
 
 export interface ModelResponse {

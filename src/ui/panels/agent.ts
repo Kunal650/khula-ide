@@ -67,7 +67,13 @@ export function agentPanel(): HTMLElement {
   const title = h("h2", { class: "panel-title" });
   const conversation = h("div", { class: "conversation", tabindex: "-1" });
   const intro = h("div", { class: "agent-intro" });
-  const working = h("p", { class: "working" }, h("span", { class: "tool-dot", "aria-hidden": "true" }), h("span", null, "Working\u2026"));
+  const workingText = h("span", null, "Working\u2026");
+  const working = h("p", { class: "working" }, h("span", { class: "tool-dot", "aria-hidden": "true" }), workingText);
+  let since = 0;
+  setInterval(() => {
+    const seconds = Math.floor((Date.now() - since) / 1000);
+    if (!working.hidden && seconds >= 5) workingText.textContent = `Working\u2026 ${seconds} s`;
+  }, 1000);
   const jump = h("button", { type: "button", class: "jump", onclick: () => { scrollToEnd(); focusRequest(); } }, icon("warn", 14), "The agent is waiting for your approval");
   const elsewhere = h("button", { type: "button", class: "jump", onclick: () => toggle(true) });
   const sessions = sessionsView(() => { toggle(false); focusComposer(); });
@@ -96,6 +102,8 @@ export function agentPanel(): HTMLElement {
   });
   store.watch((s) => [s.session?.running ?? false, s.session?.pending.length ?? 0], (running, pending) => {
     working.hidden = !running || pending > 0;
+    since = Date.now();
+    workingText.textContent = "Working\u2026";
     stickToEnd();
   });
   store.watch((s) => [s.waitingElsewhere], (waiting) => {
