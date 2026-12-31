@@ -224,8 +224,9 @@ test("a new repository can be started, but not inside another", async () => {
 });
 
 /** Two branches that change the same line of a.txt; "other" also deletes gone.txt, which main changes. */
-function diverged(): string {
+function diverged({ windowsLines = false } = {}): string {
   const root = repo({ "a.txt": "top\nold\nend\n", "gone.txt": "old\n", "calm.txt": "same\n" });
+  run(root, "config", "core.autocrlf", String(windowsLines)); // Git for Windows turns it on for everyone.
   const commit = (message: string) => { run(root, "add", "-A"); run(root, "commit", "-qm", message); };
   commit("base");
   run(root, "switch", "-qc", "other");
@@ -259,6 +260,19 @@ test("a merge that Git cannot finish: take a side, or edit, then finish", async 
   expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("top\ntheirs\nend\n");
   expect(await git.continue()).toMatchObject({ operation: null, files: [], upstream: { behind: 0 } });
   expect(run(root, "log", "-1", "--format=%P").trim().split(" ")).toHaveLength(2);
+});
+
+test("a merge where Git writes Windows line endings", async () => {
+  const root = diverged({ windowsLines: true });
+  const git = open(root);
+  await git.pull(true);
+  const text = readFileSync(path.join(root, "a.txt"), "utf8");
+  expect(text).toContain("theirs\r\n");
+  expect(findConflicts(text.split("\n"))).toMatchObject([{ start: 2, middle: 4, end: 6, current: "HEAD" }]);
+  await git.take("gone.txt", "incoming");
+  await git.take("a.txt", "incoming");
+  expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("top\r\ntheirs\r\nend\r\n");
+  expect(await git.continue()).toMatchObject({ operation: null, files: [] });
 });
 
 test("a merge can be given up, and the other side can be kept", async () => {

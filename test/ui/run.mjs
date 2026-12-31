@@ -450,6 +450,8 @@ await flow("git: a merge with conflicts is settled in the editor", { mock: opene
   await page.getByText("1 place in conflict.").waitFor();
   await button(page, "Keep both").click();
   await page.getByText("Nothing is marked as in conflict in this file any more.").waitFor();
+  // The bar can be a frame ahead of the text.
+  await until(async () => !/<{7}|={7}|>{7}/.test(await editorText(page)), "the markers are gone");
   const text = await editorText(page);
   assert.ok(text.includes("item.price * 3;") && !text.includes("item.price * 2;") && text.includes("price: bigint;") && text.includes("cents: number;"), text);
   await button(page, "Mark as solved").click();
