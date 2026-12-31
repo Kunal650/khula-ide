@@ -8,8 +8,8 @@ and checks its work. Nothing changes until you approve it, everything it sends
 or does is in a log you can read, and one button undoes all of its edits.
 
 > **Status: early alpha (0.2).** It works end to end in our tests. The tests use a
-> scripted stand-in for the model, so runs with real models still need people to
-> try them. See
+> scripted stand-in for the model. One small task with a real model (Gemini on
+> Windows) has worked too, so more runs with real models are needed. See
 > [what is tested](docs/TRANSPARENCY.md#what-has-and-has-not-been-tested).
 
 ## What it does
