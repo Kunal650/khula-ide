@@ -1,8 +1,8 @@
 /** A local MCP server: a child process that speaks JSON lines on stdin and stdout. */
-import { type ChildProcess, type ChildProcessByStdio, spawn } from "node:child_process";
+import { type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { type JSONRPCMessage, parseJSONRPCMessage, serializeMessage, type Transport } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import crossSpawn from "cross-spawn";
 import { MAX_MESSAGE, type ServerLink } from "./link.ts";
 
 /** Output between two messages that is not a message, such as stray logging. */
@@ -19,7 +19,7 @@ export interface LocalOptions {
 }
 
 export function localServer(options: LocalOptions): ServerLink {
-  return process.platform === "win32" ? windowsServer(options) : new PosixServer(options);
+  return new LocalServer(options);
 }
 
 function tail(kept: string, chunk: Buffer): string {
@@ -28,12 +28,15 @@ function tail(kept: string, chunk: Buffer): string {
   return all.length <= STDERR_KEPT ? all : all.slice(-STDERR_KEPT).replace(/^\S+/, "");
 }
 
-// ---------------------------------------------------------------- Linux, macOS
+const WINDOWS = process.platform === "win32";
 
-/** Groups that must not outlive the core, even when it ends in a hurry. */
-const groups = new Set<number>();
+/** Servers that must not outlive the core, even when it ends in a hurry. */
+const running = new Set<number>();
 process.on("exit", () => {
-  for (const pid of groups) signalGroup(pid, "SIGKILL");
+  for (const pid of running) {
+    if (WINDOWS) spawnSync("taskkill", taskkill(pid), { stdio: "ignore", windowsHide: true });
+    else signalGroup(pid, "SIGKILL");
+  }
 });
 
 function signalGroup(pid: number, signal: NodeJS.Signals): void {
@@ -44,8 +47,22 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
   }
 }
 
-/** The SDK's own transport cannot start a process group, which is needed to end npx and what it started. */
-class PosixServer implements ServerLink, Transport {
+const taskkill = (pid: number) => ["/pid", String(pid), "/T", "/F"];
+
+/** Windows has no process groups, and finds children only while their parent runs: end all at once. */
+function endTree(pid: number): Promise<void> {
+  return new Promise((resolve) => {
+    spawn("taskkill", taskkill(pid), { stdio: "ignore", windowsHide: true })
+      .on("error", () => resolve())
+      .on("exit", () => resolve());
+  });
+}
+
+/**
+ * The SDK's own transport cannot end npx together with what it started, and a
+ * server that floods it keeps the core busy.
+ */
+class LocalServer implements ServerLink, Transport {
   readonly transport: Transport = this;
   readonly #options: LocalOptions;
   #child: ChildProcessByStdio<Writable, Readable, Readable> | null = null;
@@ -79,14 +96,18 @@ class PosixServer implements ServerLink, Transport {
     if (this.#child || this.#closed) return Promise.reject(new Error("The server was already started."));
     const { command, args, cwd, env } = this.#options;
     return new Promise((resolve, reject) => {
-      const child = spawn(command, args, { cwd, env, shell: false, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+      // On Windows this finds npx.cmd and the like, and quotes their arguments for cmd.exe.
+      const start = WINDOWS ? crossSpawn : spawn;
+      const child = start(command, args, {
+        cwd, env, shell: false, detached: !WINDOWS, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
+      }) as ChildProcessByStdio<Writable, Readable, Readable>;
       this.#child = child;
-      if (child.pid !== undefined) groups.add(child.pid);
+      if (child.pid !== undefined) running.add(child.pid);
       this.#exited = new Promise((done) => {
         child.on("exit", (code, signal) => {
           if (!this.#stopping) this.#ending ??= `The program ended (${signal ? `signal ${signal}` : `exit code ${code}`}).`;
           // What it leaves behind would be without a parent, and could hold the pipes open.
-          if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
+          if (child.pid !== undefined && !WINDOWS) signalGroup(child.pid, "SIGKILL");
           done();
           setTimeout(() => this.#close(), 100);
         });
@@ -121,14 +142,15 @@ class PosixServer implements ServerLink, Transport {
   async stop(): Promise<void> {
     this.#stopping = true;
     const child = this.#child;
-    if (child?.pid !== undefined && groups.has(child.pid)) {
+    if (child?.pid !== undefined && running.has(child.pid)) {
       const { pid } = child;
       child.stdin.end();
-      signalGroup(pid, "SIGTERM");
+      if (WINDOWS) await endTree(pid);
+      else signalGroup(pid, "SIGTERM");
       let timer: NodeJS.Timeout | undefined;
       await Promise.race([this.#exited, new Promise((done) => { timer = setTimeout(done, GRACE_MS); })]);
       clearTimeout(timer);
-      signalGroup(pid, "SIGKILL");
+      if (!WINDOWS) signalGroup(pid, "SIGKILL");
     }
     this.#close();
   }
@@ -183,7 +205,7 @@ class PosixServer implements ServerLink, Transport {
     this.#closed = true;
     const child = this.#child;
     if (child) {
-      if (child.pid !== undefined) groups.delete(child.pid);
+      if (child.pid !== undefined) running.delete(child.pid);
       child.stdin.destroy();
       child.stdout.destroy();
       child.stderr.destroy();
@@ -197,45 +219,4 @@ function startProblem(error: NodeJS.ErrnoException, command: string): string {
   if (error.code === "ENOENT") return `"${command}" was not found. Check that it is installed and on your PATH.`;
   if (error.code === "EACCES") return `"${command}" may not be run: it is not an executable program.`;
   return `The program could not be started (${error.code ?? "unknown error"}).`;
-}
-
-// --------------------------------------------------------------------- Windows
-
-/** The SDK finds npx.cmd and the like and quotes arguments for cmd.exe. It hides
- *  the child, except for its pid, which is enough to end the whole tree. */
-function windowsServer(options: LocalOptions): ServerLink {
-  const env = Object.fromEntries(Object.entries(options.env).filter((entry): entry is [string, string] => entry[1] !== undefined));
-  const transport = new StdioClientTransport({
-    command: options.command, args: options.args, cwd: options.cwd, env, stderr: "pipe", maxBufferSize: MAX_MESSAGE,
-  });
-  let stderr = "";
-  let ending: string | null = null;
-  transport.stderr?.on("data", (chunk: Buffer) => { stderr = tail(stderr, chunk); });
-  const start = transport.start.bind(transport);
-  transport.start = async () => {
-    try {
-      await start();
-    } catch (error) {
-      ending = startProblem(error as NodeJS.ErrnoException, options.command);
-      throw error;
-    }
-  };
-  return {
-    transport,
-    stderr: () => stderr,
-    ending: () => ending,
-    stop: async () => {
-      const { pid } = transport;
-      if (pid !== null) await endTree(pid);
-      await transport.close().catch(() => {});
-    },
-  };
-}
-
-function endTree(pid: number): Promise<void> {
-  return new Promise((resolve) => {
-    const killer: ChildProcess = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    killer.on("error", () => resolve());
-    killer.on("exit", () => resolve());
-  });
 }

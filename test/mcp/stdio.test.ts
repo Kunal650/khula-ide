@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
 import { tempDir, waitFor } from "../workspace/helpers.ts";
 import { alive, local, service, TOKEN } from "./helpers.ts";
@@ -56,7 +57,7 @@ test("a server learns where the project is, and gets nothing else from the clien
   await s.mcp.save(local("a"));
   await s.settled("a");
   const [roots, sampling, question] = JSON.parse((await s.call("a", "ask")).text);
-  expect(roots.roots).toEqual([{ uri: `file://${s.project.root}`, name: path.basename(s.project.root!) }]);
+  expect(roots.roots).toEqual([{ uri: pathToFileURL(s.project.root!).href, name: path.basename(s.project.root!) }]);
   expect(sampling).toEqual({ refused: -32601 });
   expect(question).toEqual({ refused: -32601 });
 });

@@ -14,11 +14,13 @@ test("child processes do not get keys or Khula's variables", () => {
 test("projects are untrusted until the user says otherwise", async () => {
   const dir = path.join(tempDir(), "deep/data");
   const store = await StateStore.open(dir);
-  expect(statSync(dir).mode & 0o777).toBe(0o700);
+  // On Windows the folder is in the user's profile, which is closed to others.
+  const mode = (file: string) => (process.platform === "win32" ? null : statSync(file).mode & 0o777);
+  expect(mode(dir) ?? 0o700).toBe(0o700);
   expect(store.model).toEqual(DEFAULT_MODEL);
   expect(store.project("/p")).toEqual({ trusted: false, rules: { allow: [], deny: [] } });
   await store.updateProject("/p", (record) => ({ ...record, trusted: true }));
-  expect(statSync(path.join(dir, "projects.json")).mode & 0o777).toBe(0o600);
+  expect(mode(path.join(dir, "projects.json")) ?? 0o600).toBe(0o600);
   const again = await StateStore.open(dir);
   expect(again.project("/p").trusted).toBe(true);
   expect(again.project("/p/sub").trusted).toBe(false);

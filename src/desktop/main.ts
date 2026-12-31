@@ -69,6 +69,7 @@ async function offerRestart(): Promise<void> {
 }
 
 function fail(error: unknown): void {
+  console.error(error);
   dialog.showErrorBox(`${APP_NAME} could not start`, error instanceof Error ? error.message : String(error));
   app.exit(1);
 }

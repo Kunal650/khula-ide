@@ -89,7 +89,7 @@ test("content and mode survive a save", async () => {
   chmodSync(path.join(root, "run.sh"), 0o775);
   const text = "\uFEFFline\r\nné 🌱\r\n";
   await ws.write("run.sh", text);
-  expect(statSync(path.join(root, "run.sh")).mode & 0o777).toBe(0o775);
+  if (process.platform !== "win32") expect(statSync(path.join(root, "run.sh")).mode & 0o777).toBe(0o775);
   expect(readFileSync(path.join(root, "run.sh"))).toEqual(Buffer.from(text));
   expect((await ws.read("run.sh")).content).toBe(text);
   expect(readdirSync(root)).toEqual(["run.sh"]); // No temporary file is left.
@@ -105,7 +105,7 @@ test("unreadable content is refused with a reason", async () => {
   await expect(ws.read("big")).rejects.toThrow(/5 MB/);
   await expect(ws.read("dir")).rejects.toThrow(/folder/);
   await expect(ws.read("nope")).rejects.toMatchObject({ code: "not-found" });
-  await expect(ws.read("bin/x")).rejects.toMatchObject({ code: "bad-request" });
+  await expect(ws.read("bin/x")).rejects.toMatchObject({ code: process.platform === "win32" ? "not-found" : "bad-request" });
   if (process.platform !== "win32") {
     execFileSync("mkfifo", [path.join(root, "pipe")]);
     await expect(ws.read("pipe")).rejects.toThrow(/regular file/); // And does not hang.

@@ -70,7 +70,7 @@ export class Project {
   /** Not a link that leads out of the project. */
   #isOwnFile(name: string): boolean {
     try {
-      const real = realpathSync(path.join(this.root, name));
+      const real = realpathSync.native(path.join(this.root, name));
       return isInside(this.root, real) && statSync(real).isFile();
     } catch {
       return false;

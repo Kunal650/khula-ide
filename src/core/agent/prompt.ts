@@ -14,7 +14,7 @@ export function systemPrompt(opts: {
   platform: string;
   instructions: { file: string; text: string } | null;
 }): string {
-  const base = `You are the coding agent in Khula, an open source code editor. You work with one person on the project folder "${opts.projectName}" (${opts.platform}). They see every tool call you make.
+  const base = `You are the coding agent in Khula, an open source code editor. You work with one person on the project folder "${opts.projectName}" (${opts.platform}${opts.platform === "win32" ? ", where commands run in cmd.exe" : ""}). They see every tool call you make.
 
 Working
 - Learn what you need from the project before changing it. Ask for several independent reads or searches in one turn.

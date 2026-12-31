@@ -162,12 +162,15 @@ test("terminals work, hide secrets, and end with trust, project and client", asy
   const other = await TestClient.connect(server);
   await client.call("project.open", { root });
   await client.call("project.trust", { trusted: true });
+  const windows = process.platform === "win32";
   const output = () => client.of("terminal.data").map((e) => e.data).join("");
 
   const { id } = await client.call("terminal.create", { cols: 200, rows: 24 });
   await client.call("terminal.resize", { id, cols: 180, rows: 30 });
-  await client.call("terminal.write", { id, data: "env; echo cols=$(tput cols) pid=$$; pwd; echo do''ne\r" });
-  await waitFor(() => output().includes("done"));
+  await client.call("terminal.write", { id, data: windows
+    ? "gci env: | % { $_.Name + '=' + $_.Value }; echo cols=$($Host.UI.RawUI.WindowSize.Width); echo $PWD.Path; echo ('do' + 'ne')\r"
+    : "env; echo cols=$(tput cols) pid=$$; pwd; echo do''ne\r" });
+  await waitFor(() => output().includes("done"), 20_000);
   expect(output()).toContain(root);
   expect(output()).toContain("cols=180");
   expect(output()).not.toContain(KEY);
@@ -185,8 +188,8 @@ test("terminals work, hide secrets, and end with trust, project and client", asy
 
   await client.call("project.trust", { trusted: true });
   await client.call("terminal.create", { cols: 80, rows: 24 });
-  await client.call("terminal.write", { id: (await client.call("terminal.create", { cols: 80, rows: 24 })).id, data: "echo shell=$$=\r" });
-  const pid = Number(await waitFor(() => /shell=(\d+)=/.exec(output())?.[1]));
+  await client.call("terminal.write", { id: (await client.call("terminal.create", { cols: 80, rows: 24 })).id, data: windows ? "echo shell=$PID=\r" : "echo shell=$$=\r" });
+  const pid = Number(await waitFor(() => /shell=(\d+)=/.exec(output())?.[1], 20_000));
   client.socket.close();
   await waitFor(() => {
     try {

@@ -245,14 +245,18 @@ describe("commands", () => {
   test("ask first, then run in the project with the given environment", async () => {
     const h = await harness();
     process.env.KHULA_SECRET_FOR_TEST = "leak";
-    h.provider.steps.push(calls(run("pwd; echo $KHULA_TEST; echo \"[$KHULA_SECRET_FOR_TEST]\"; echo err >&2; exit 3")));
+    // The same in the language of each shell. cmd.exe leaves a variable that is not set as it is.
+    const windows = process.platform === "win32";
+    h.provider.steps.push(calls(run(windows
+      ? "cd& echo %KHULA_TEST%& echo [%KHULA_SECRET_FOR_TEST%]& echo err>&2& exit 3"
+      : "pwd; echo $KHULA_TEST; echo \"[$KHULA_SECRET_FOR_TEST]\"; echo err >&2; exit 3")));
     const request = await h.runUntilAsked();
     expect(request).toMatchObject({ kind: "command", reason: "test" });
     await h.reply(request, { decision: "allow" });
     await h.idle();
     const { output, isError } = h.provider.results[0]!;
     expect(isError).toBe(true);
-    expect(output).toContain(`${h.root}\nyes\n[]\n`);
+    expect(output.replaceAll("\r", "")).toContain(`${h.root}\nyes\n[${windows ? "%KHULA_SECRET_FOR_TEST%" : ""}]\n`);
     expect(output).toContain("err");
     expect(output).toContain("Exit code 3");
   });
@@ -333,7 +337,8 @@ describe("commands", () => {
     expect(existsSync(path.join(h.root, "late"))).toBe(false);
   });
 
-  test("a background process does not outlive the command or block the turn", async () => {
+  // Windows cannot find the children of a program that has ended. SECURITY.md says so.
+  test.skipIf(process.platform === "win32")("a background process does not outlive the command or block the turn", async () => {
     const h = await harness();
     h.project.rules.allow.push("sh bg.sh");
     await h.write("bg.sh", "(sleep 0.7; touch late) &\necho started");

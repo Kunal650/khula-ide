@@ -32,7 +32,7 @@ export function testWorkspace(root: string): Workspace {
     const absolute = await real(lexical);
     const outside = (p: string) => path.relative(root, p).startsWith("..");
     if (outside(lexical) || outside(absolute)) throw new CoreError("outside-project", `${input} is outside the project`);
-    return { relative: path.relative(root, lexical), absolute };
+    return { relative: path.relative(root, lexical).split(path.sep).join("/"), absolute };
   };
   const files = async (dir = ""): Promise<string[]> => {
     const entries = await readdir(path.join(root, dir), { withFileTypes: true });

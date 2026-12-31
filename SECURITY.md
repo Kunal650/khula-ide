@@ -28,6 +28,9 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 
 - **An approved command can do anything you can.** There is no sandbox. It can read
   or change files outside the project, and undo does not reverse it.
+- **On Windows, a program can outlive the command that started it.** A command
+  that is stopped or timed out ends with everything it started. After a command
+  that ended by itself, Windows cannot find what it left running in the background.
 - **A local MCP server is a program that runs as you.** Khula controls when its tools are
   used, not what the program does. The same goes for what a remote server does with
   the input it gets.

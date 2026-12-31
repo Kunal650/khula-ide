@@ -64,7 +64,8 @@ test("renames and deletions can be handled path by path", async () => {
 });
 
 test("unusual names are taken literally", async () => {
-  const names = ["*.txt", "-rf", "with space", "é\nnewline", ":(top)x", "0:a"];
+  // Windows does not allow the others.
+  const names = ["-rf", "with space", "[a].txt", ...(process.platform === "win32" ? [] : ["*.txt", "é\nnewline", ":(top)x", "0:a"])];
   const root = repo(Object.fromEntries(names.map((name) => [name, name])));
   put(root, "other.txt", "");
   const git = open(root);
