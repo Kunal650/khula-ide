@@ -15,6 +15,7 @@ const SUGGESTED = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
 const PRESETS = [
   { name: "Ollama", url: "http://localhost:11434/v1" },
   { name: "LM Studio", url: "http://localhost:1234/v1" },
+  { name: "Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai" },
 ];
 
 function modelSection(settings: Settings, providerChanged: (provider: ProviderId) => void): HTMLElement {
@@ -28,7 +29,7 @@ function modelSection(settings: Settings, providerChanged: (provider: ProviderId
   const url = h("input", { type: "url", value: model.baseUrl ?? "", placeholder: "http://localhost:11434/v1", autocomplete: "off", spellcheck: "false" });
   const limit = h("input", { type: "number", min: 1000, step: 1000, value: model.contextLimit ?? "", placeholder: "Automatic" });
   const status = outcome();
-  const urlField = field("Server address", url, h("span", { class: "presets" }, "Local servers: ",
+  const urlField = field("Server address", url, h("span", { class: "presets" }, "Fill in the address of: ",
     PRESETS.map((preset) => h("button", { type: "button", class: "chip", onclick: () => { url.value = preset.url; } }, preset.name))));
   const chips = h("p", { class: "presets" }, SUGGESTED.map((value) =>
     h("button", { type: "button", class: "chip", onclick: () => { name.value = value; } }, value)));

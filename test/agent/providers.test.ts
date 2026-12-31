@@ -334,6 +334,27 @@ describe("a session over HTTP", () => {
     expect(s.seen[1]!.body.messages.at(-1)).toEqual({ role: "tool", tool_call_id: "a", content: "Created a.txt." });
   });
 
+  test("a Gemini thought signature goes back with its call, and not to another model", async () => {
+    const extra_content = { google: { thought_signature: "sigA" } };
+    const s = await server(
+      openai(
+        toolDelta({ index: 0, id: "a", function: { name: "list_dir", arguments: "{}" }, extra_content }),
+        toolDelta({ index: 1, id: "b", function: { name: "list_dir", arguments: "{}" } }, "tool_calls"),
+      ),
+      openai(delta({ content: "Empty." }, "stop")),
+      openai(delta({ content: "Hi." }, "stop")),
+    );
+    const h = await harness({ real: true });
+    h.model = { provider: "openai-compatible", model: "m", baseUrl: `${s.url}/v1` };
+    await h.run();
+    const calls = s.seen[1]!.body.messages.find((m: any) => m.tool_calls).tool_calls;
+    expect(calls[0].extra_content).toEqual(extra_content);
+    expect(calls[1]).not.toHaveProperty("extra_content");
+    h.model.model = "other";
+    await h.run("again");
+    expect(JSON.stringify(s.seen[2]!.body)).not.toContain("sigA");
+  });
+
   test("Anthropic thinking goes back unchanged, and is left out when the model changes", async () => {
     const s = await server(
       anthropic("tool_use", [thinkingBlock("sig1"), toolBlock("t1", "list_dir", "{}")]), anthropic("end_turn", [thinkingBlock("sig2"), textBlock("Empty.")]),

@@ -57,6 +57,16 @@ interface PartialCall {
   id: string;
   name: string;
   args: string;
+  /** What the server attached to the call, such as Gemini's thought signature. */
+  extra?: unknown;
+}
+
+/**
+ * Kept beside a message as `raw`. Gemini refuses the next request of a turn
+ * when a call comes back without the signature it was sent with.
+ */
+interface Raw {
+  extraContent: Record<string, unknown>;
 }
 
 async function run(
@@ -117,6 +127,8 @@ async function run(
       if (isNew) byIndex.set(index, calls.push(call) - 1);
       if (part.id) call.id = part.id;
       if (part.function?.name) call.name = part.function.name;
+      const extra = (part as { extra_content?: unknown }).extra_content;
+      if (extra) call.extra = extra;
       const args: unknown = part.function?.arguments;
       if (typeof args === "string") call.args += args;
       else if (args) call.args = JSON.stringify(args);
@@ -127,6 +139,7 @@ async function run(
   }
 
   const toolCalls = finishCalls(calls);
+  const extras = toolCalls.flatMap((call, i) => (calls[i]!.extra ? [[call.id, calls[i]!.extra] as const] : []));
   return {
     text,
     toolCalls,
@@ -134,6 +147,7 @@ async function run(
     ...(finish ? { stopDetail: finish } : {}),
     usage,
     costUsd: null,
+    ...(extras.length > 0 ? { raw: { extraContent: Object.fromEntries(extras) } satisfies Raw } : {}),
     ...(servedBy && servedBy !== model ? { servedBy } : {}),
   };
 }
@@ -167,6 +181,7 @@ function toMessages(system: string, messages: Message[]): ChatMessage[] {
   for (const message of messages) {
     if (message.role === "assistant") {
       if (!message.text && message.toolCalls.length === 0) continue;
+      const extras = (message.raw as Partial<Raw> | undefined)?.extraContent ?? {};
       out.push({
         role: "assistant",
         content: message.text || null,
@@ -176,6 +191,7 @@ function toMessages(system: string, messages: Message[]): ChatMessage[] {
                 id: call.id,
                 type: "function" as const,
                 function: { name: call.name, arguments: JSON.stringify(call.input ?? {}) },
+                ...(Object.hasOwn(extras, call.id) ? { extra_content: extras[call.id] } : {}),
               })),
             }
           : {}),

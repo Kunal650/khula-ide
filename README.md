@@ -52,6 +52,7 @@ Then open **Settings** and pick a model:
 | Model | What to enter |
 |---|---|
 | Claude | Your Anthropic API key. The provider bills you for use. |
+| Gemini | Base URL `https://generativelanguage.googleapis.com/v1beta/openai`, your Gemini API key and the name of a Gemini model. |
 | Ollama | Base URL `http://localhost:11434/v1` and the name of a model that supports tools. Set a context limit that fits it. |
 | LM Studio | Base URL `http://localhost:1234/v1` and the model name |
 | Other OpenAI-compatible | Its base URL, model name and key |
