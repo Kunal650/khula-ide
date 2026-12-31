@@ -14,6 +14,10 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
   run programs.
 - **Files outside the project.** The agent's file tools reject paths and links that
   leave the folder, and never write to `.git` or `.khula`.
+- **Web pages.** The agent asks before it reads one, and you see the whole address, since an address can carry
+  data out. Khula sends no cookies, follows a redirect only within the same site, and refuses addresses
+  in your own network. A page is given to the model as text.
+- **Skills.** Those of a project count only when you trust it, and cannot take the place of one of yours. A skill gives no permission.
 - **MCP servers.** Only you can add one; a project cannot. Every tool call shows its full
   input and waits for approval, unless you always allow that tool. Secrets are tied to
   the exact command or address you entered them for.
@@ -36,6 +40,13 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
   if Khula itself crashes, it can stay.
 - **Updates are only as safe as the release page.** Khula compares a download with the checksum published beside
   it on GitHub. That finds a damaged file, not one that somebody with access to the repository replaced.
+- **Commands after edits run without asking.** Only you can set them, for one project, and they run only while it is trusted. There
+  is no shell, so a file name cannot turn into a command. A formatter can still run code of the project, such as its settings file.
+- **A language server that you add runs as you,** in trusted folders. Some run build scripts of the project.
+- **What a web page says reaches the model.** Always allowing a site also allows any address on it, with whatever the
+  model puts in it.
+- **Unsaved text is stored unencrypted** in your user data folder until you save or close the file. Files that usually hold
+  passwords or keys are left out, so their unsaved text is lost in a crash.
 - **A local MCP server is a program that runs as you.** Khula controls when its tools are
   used, not what the program does. The same goes for what a remote server does with
   the input it gets.

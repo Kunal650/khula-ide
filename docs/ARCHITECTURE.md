@@ -4,7 +4,8 @@
 Window (src/ui)                     Core (src/core)
 editor, terminal, agent panel       a separate Node process
         |                             |- workspace/  files, search, Git, terminals
-        |                             |- lsp/        TypeScript and Python language servers
+        |                             |- lsp/        language servers: TypeScript, Python, and yours
+        |                             |- web/        reading a web page
         |                             |- mcp/        connections to your MCP servers
         |  WebSocket on 127.0.0.1     |- agent/      loop, permissions, undo, sessions
         +-----------------------------+- providers/  Claude, OpenAI-compatible
@@ -22,10 +23,10 @@ other clients, such as a command line, can use the same agent later.
    project, your `AGENTS.md`.
 2. The model answers and may ask for tools. Reading and searching run at once,
    except that a file that usually holds passwords or keys (`src/shared/secret-files.ts`) needs a yes.
-3. An edit, command or MCP tool passes the checks in `agent/actions.ts`: deny rules, trust, mode,
+3. An edit, command, web page or MCP tool passes the checks in `agent/actions.ts`: deny rules, trust, mode,
    allow rules, and then you.
 4. Before a request first changes a file, the file is saved, so that this request can be undone alone.
-5. After an edit, the language server checks the file; new type errors go to the model with the result (`agent/check.ts`).
+5. After an edit, the commands you set for such files run (`agent/hooks.ts`). Then the language server checks the file; new type errors go to the model with the result (`agent/check.ts`).
 6. The result goes back to the model, with any message you sent meanwhile, until it has nothing left to do.
 
 The session is saved after every message. When it nears the context limit, the
@@ -36,6 +37,12 @@ checks as a command. Deleting the session, withdrawing trust, opening another fo
 
 The desktop shell finds updates (`desktop/release.ts`): it reads the list of releases from GitHub, takes only version
 numbers and sizes from it, builds the addresses itself, and compares the file with `SHA256SUMS.txt`.
+
+Skills (`agent/skills.ts`) are looked for at each turn. The model gets their names and descriptions, and the text when it asks.
+
+Web pages are read by the core itself (`web/page.ts`): it checks each address that a name leads to before it connects to it.
+
+Text that is not saved goes to the core a moment after you type and is kept outside the project (`drafts.ts`) until the file is saved or closed.
 
 Attached images are made smaller in the window and kept as files of the session (`agent/images.ts`). If a
 model server refuses them, the agent goes on without them and says so.
@@ -50,7 +57,7 @@ in the editor, which reads the markers Git put into it (`src/shared/git.ts`), or
 
 ## Where things are stored
 
-Settings, trust, rules, sessions, undo copies and activity logs are in
+Settings, trust, rules, unsaved text, sessions, undo copies and activity logs are in
 `~/.local/share/khula` (Linux), `~/Library/Application Support/Khula` (macOS) or
 `%APPDATA%\Khula` (Windows). `KHULA_DATA_DIR` changes this. Khula adds nothing to
 your project by itself.
@@ -58,5 +65,5 @@ your project by itself.
 ## Libraries that do the heavy lifting
 
 Monaco (editor), xterm.js and node-pty (terminal), Electron (desktop shell), the
-official Anthropic, OpenAI and MCP SDKs, TypeScript and Pyright (language servers), ws, zod, diff, ignore, marked and DOMPurify.
+official Anthropic, OpenAI and MCP SDKs, TypeScript and Pyright (language servers), ws, zod, diff, ignore, htmlparser2, marked and DOMPurify.
 Everything else is this repository's own code; it is not a fork of another IDE.

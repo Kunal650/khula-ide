@@ -1,6 +1,6 @@
 {
   "name": "khula-ide",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Khula: an open source IDE with an AI agent that shows every step it takes",
   "license": "Apache-2.0",
   "author": "The Khula contributors",

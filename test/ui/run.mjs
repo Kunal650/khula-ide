@@ -1175,7 +1175,7 @@ await flow("MCP servers in settings", { mock: opened }, async (page, mock) => {
   await page.keyboard.press("Control+,");
   const dialog = page.getByRole("dialog", { name: "Settings" });
   await dialog.getByText("No servers yet.").waitFor();
-  await dialog.getByText("runs with your rights").waitFor();
+  await dialog.getByText("A local server is a program that runs with your rights").waitFor();
   await dialog.getByRole("button", { name: "Add a server" }).click();
   assert.equal(await page.evaluate(() => document.activeElement?.labels?.[0]?.textContent), "Name");
   await page.keyboard.type("tracker");
