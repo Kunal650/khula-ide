@@ -334,6 +334,13 @@ describe("a session over HTTP", () => {
     expect(s.seen[1]!.body.messages.at(-1)).toEqual({ role: "tool", tool_call_id: "a", content: "Created a.txt." });
   });
 
+  test("a limit says why, without a Google key", async () => {
+    const other = `AIza${"x".repeat(35)}`;
+    const s = await server(fail(429, { error: { message: `Quota exceeded for ${other}` } }));
+    const error = await local(s.url).stream(request()).catch((e) => e);
+    expect(error.message).toContain("Quota exceeded for [redacted]");
+  });
+
   test("a Gemini thought signature goes back with its call, and not to another model", async () => {
     const extra_content = { google: { thought_signature: "sigA" } };
     const s = await server(

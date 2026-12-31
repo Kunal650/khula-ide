@@ -6,7 +6,7 @@ export function redact(text: string, secrets: Iterable<string | undefined>): str
   for (const secret of secrets) {
     if (secret && secret.length >= 4) out = out.replaceAll(secret, "[redacted]");
   }
-  return out.replace(/\bsk-[A-Za-z0-9_-]{12,}/g, "[redacted]");
+  return out.replace(/\b(sk-|AIza|AQ\.)[A-Za-z0-9_-]{12,}/g, "[redacted]");
 }
 
 /** A URL without user name, password, query or fragment. */
@@ -40,7 +40,7 @@ export function fromStatus({ status, message, who, key }: HttpFailure): Provider
     return new ProviderError("bad-key", `${who} refused access for this API key: ${detail}`);
   }
   if (status === 429) {
-    return new ProviderError("rate-limit", `${who} is limiting requests right now. Wait a moment and try again.`);
+    return new ProviderError("rate-limit", `${who} is limiting requests right now. Wait a moment and try again. ${detail}`);
   }
   if ((status === 400 || status === 413 || status === 422) && OVERFLOW.test(message)) {
     return new ProviderError("overflow", `The conversation is too long for this model: ${detail}`);
