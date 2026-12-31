@@ -1241,7 +1241,7 @@ await flow("MCP servers in settings", { mock: opened }, async (page, mock) => {
   await dialog.getByLabel("Name", { exact: true }).fill("docs");
   await dialog.getByLabel("Kind").selectOption("http");
   await dialog.getByRole("textbox", { name: "Address" }).fill("http://docs.example/mcp");
-  await dialog.getByText("Khula cannot sign in with a browser").waitFor();
+  await dialog.getByText("you can then sign in with your browser").waitFor();
   await dialog.getByRole("button", { name: "Save server" }).click();
   await dialog.getByText("Use an https:// address.").waitFor();
   await dialog.getByRole("textbox", { name: "Address" }).fill("https://docs.example/mcp");
@@ -1253,6 +1253,37 @@ await flow("MCP servers in settings", { mock: opened }, async (page, mock) => {
   await until(() => mock.lastCall("mcp.remove")?.name === "tracker", "the server is removed");
   await until(async () => await dialog.locator(".mcp-server:not(.skill, .language)").count() === 1, "it leaves the list");
   assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes("tok-secret"));
+});
+
+await flow("sign in to an MCP server", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Add a server" }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("tracker");
+  await dialog.getByLabel("Kind").selectOption("http");
+  await dialog.getByRole("textbox", { name: "Address" }).fill("https://signin.example/mcp");
+  await dialog.getByRole("button", { name: "Save server" }).click();
+  const row = dialog.getByRole("listitem").filter({ hasText: "signin.example" }).first();
+  await row.getByRole("button", { name: "Sign in to tracker" }).click();
+  // The address is shown before anything opens, with what is hidden in it.
+  await row.getByText("sends you to").getByText("accounts.example").waitFor();
+  await row.getByText("ZERO WIDTH SPACE").waitFor();
+  const link = row.getByRole("link", { name: "Open the sign-in page" });
+  assert.equal(await link.getAttribute("href"), "https://accounts.example/authorize?state=x");
+  assert.equal(await link.getAttribute("target"), "_blank");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Open the sign-in page");
+  await row.scrollIntoViewIfNeeded();
+  await shoot(page, "mcp-sign-in-dark");
+  await row.getByRole("button", { name: "Cancel sign-in to tracker" }).click();
+  assert.equal(await link.count(), 0);
+  await row.getByRole("button", { name: "Sign in to tracker" }).click();
+  await link.waitFor();
+  mock.comeBack("tracker");
+  await row.getByText("Connected", { exact: true }).waitFor();
+  assert.equal(await link.count(), 0);
+  await row.getByRole("button", { name: "Sign out of tracker" }).click();
+  await row.getByRole("button", { name: "Sign in to tracker" }).waitFor();
 });
 
 await flow("agent: MCP tool cards", { mock: opened }, async (page, mock) => {

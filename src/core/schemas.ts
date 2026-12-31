@@ -162,6 +162,8 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   }),
   "mcp.remove": z.object({ name: serverName }),
   "mcp.reconnect": z.object({ name: serverName }),
+  "mcp.signIn": z.object({ name: serverName }),
+  "mcp.signOut": z.object({ name: serverName }),
 
   "lsp.open": z.object({ path: filePath, content: document }),
   "lsp.change": z.object({ path: filePath, content: document }),

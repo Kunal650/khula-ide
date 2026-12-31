@@ -58,7 +58,7 @@ test("secrets do not follow a redirect to another origin", async () => {
 });
 
 test.each<[string, RegExp, number?]>([
-  ["oauth", /did not accept the secret headers.*OAuth/],
+  ["oauth", /did not accept the secret headers/],
   ["forbidden", /did not accept the secret headers/],
   ["broken", /HTTP 500/],
   ["hang", /did not answer in time/, 300],
@@ -73,11 +73,11 @@ test.each<[string, RegExp, number?]>([
   expect(JSON.stringify(s.events)).not.toContain(TOKEN);
 });
 
-test("a server that wants a sign-in without any headers says OAuth is not possible", async () => {
+test("a server that wants a sign-in without any headers is not signed in to by itself", async () => {
   const http = await startHttpServer("oauth");
   const s = await service();
   await s.mcp.save(remote("web", http.url));
-  expect((await s.settled("web")).message).toMatch(/asks for a sign-in\. Khula cannot sign in with a browser \(OAuth\)/);
+  expect((await s.settled("web")).message).toMatch(/asks for a sign-in\. Do that in your browser/);
   expect(http.requests).toHaveLength(1); // No discovery at the address it named.
 });
 

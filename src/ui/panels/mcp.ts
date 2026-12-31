@@ -31,9 +31,12 @@ export function mcpSection(): HTMLElement {
   let servers: McpServerState[] = [];
   /** Servers whose list of tools is unfolded. */
   const unfolded = new Set<string>();
+  /** Pages to sign in at, by server, until the person has been there. */
+  const pages = new Map<string, { url: string; host: string }>();
 
   const draw = (next: McpServerState[]): void => {
     for (const { config, state } of next) {
+      if (state !== "failed") pages.delete(config.name);
       const before = servers.find((other) => other.config.name === config.name)?.state;
       if (before && before !== state && state !== "connecting") announce(`MCP server ${config.name}: ${STATES[state]}`);
     }
@@ -58,8 +61,8 @@ export function mcpSection(): HTMLElement {
       void run(() => rpc.call("mcp.save", { config: { ...config, enabled: on } }), on ? `${name} is on.` : `${name} is off.`)
         .then((ok) => { if (!ok) enabled.checked = !on; });
     } });
-    const action = (text: string, key: string, onclick: () => void): HTMLElement =>
-      h("button", { type: "button", class: "button button-small", "aria-label": `${text} ${name}`, "data-key": `${name} ${key}`, onclick }, text);
+    const action = (text: string, key: string, onclick: () => void, short = text): HTMLElement =>
+      h("button", { type: "button", class: "button button-small", "aria-label": `${text} ${name}`, "data-key": `${name} ${key}`, onclick }, short);
     const target = config.transport === "stdio" ? [config.command, ...config.args].join(" ") : config.url;
     const details = tools.length === 0 ? null : h("details", { open: unfolded.has(name), ontoggle: () => {
       if (details?.open) unfolded.add(name); else unfolded.delete(name);
@@ -67,6 +70,13 @@ export function mcpSection(): HTMLElement {
       h("summary", { "data-key": `${name} tools` }, tools.length === 1 ? "1 tool" : `${tools.length} tools`),
       h("ul", { class: "mcp-tools" }, tools.map((tool) =>
         h("li", null, h("code", null, label(tool.name)), tool.description ? h("p", null, label(tool.description)) : null))));
+    const page = pages.get(name);
+    // The server chose the address, so the person has to see where it leads before it opens.
+    const signIn = page && /^https?:/.test(page.url) && config.transport === "http" ? h("div", { class: "card-warning" }, icon("warn"), h("div", null,
+      h("p", null, h("code", null, label(new URL(config.url).host)), " sends you to ", h("strong", null, label(page.host)), " to sign in. Go on only if that is where you have your account."),
+      h("div", { class: "row" },
+        h("a", { class: "button button-small button-primary", href: page.url, target: "_blank", rel: "noreferrer", "data-key": `${name} page`, onclick: () => announce("Khula waits until you have signed in.") }, "Open the sign-in page"),
+        action("Cancel sign-in to", "cancel", () => { pages.delete(name); draw(servers); }, "Cancel")))) : null;
     return h("li", { class: `mcp-server mcp-${state}` },
       h("div", { class: "mcp-head" },
         h("strong", null, name),
@@ -75,8 +85,14 @@ export function mcpSection(): HTMLElement {
       h("code", { class: "path" }, label(target)),
       message ? h("p", { class: state === "failed" ? "problem" : "hint-text" }, label(message)) : null,
       state === "ready" && tools.length === 0 ? h("p", { class: "hint-text" }, "This server offers no tools.") : null,
-      details,
+      details, signIn,
       h("div", { class: "row" },
+        server.signIn === "needed" && !signIn ? action("Sign in to", "sign-in", () => void problem.run(async () => {
+          pages.set(name, await rpc.call("mcp.signIn", { name }));
+          draw(servers);
+          list.querySelector<HTMLElement>(`[data-key="${CSS.escape(`${name} page`)}"]`)?.focus();
+        }, "Look at the address, then open the page."), "Sign in") : null,
+        server.signIn === "active" ? action("Sign out of", "sign-out", () => void run(() => rpc.call("mcp.signOut", { name }), `Khula forgot the sign-in to ${name}.`), "Sign out") : null,
         action("Edit", "edit", () => openForm(server)),
         config.enabled ? action("Reconnect", "reconnect", () => void run(() => rpc.call("mcp.reconnect", { name }), `${name} connects again.`)) : null,
         action("Remove", "remove", async () => {
@@ -175,7 +191,7 @@ function serverForm(
 
   const commandField = field("Program", command, "Its name if it is on your PATH, or its full path.");
   const argsField = field("Arguments, one per line", args, "These are saved as plain text and shown in Khula. Put passwords and tokens under secrets.");
-  const urlField = field("Address", url, "Starts with https://. This is saved as plain text, so it must not contain a token. Khula cannot sign in with a browser (OAuth).");
+  const urlField = field("Address", url, "Starts with https://. This is saved as plain text, so it must not contain a token. If the server asks for a sign-in, save it first: you can then sign in with your browser.");
   const secretsHint = h("span");
   const movedNote = h("p", { class: "card-warning", role: "status", hidden: true }, icon("warn"),
     h("span", null, "You changed what this server is, so its saved secret values will not be used for it. Enter them again."));

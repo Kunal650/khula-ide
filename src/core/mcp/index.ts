@@ -2,10 +2,12 @@
  * The user's MCP servers. They come only from the user's own settings, never
  * from a project, and run only while a trusted project is open.
  */
+import type { FetchLike } from "@modelcontextprotocol/client";
 import { CoreError, type McpServerConfig, type McpServerState } from "../../shared/protocol.ts";
 import type { Emit, McpHub, McpTool } from "../interfaces.ts";
 import type { KeyRing } from "../secrets.ts";
 import type { StateStore } from "../state.ts";
+import { beginSignIn, readGrant, useGrant } from "./oauth.ts";
 import { Connection, DEFAULT_LIMITS, type McpLimits } from "./connection.ts";
 
 const MAX_SERVERS = 50;
@@ -18,12 +20,18 @@ export interface McpServiceOptions {
   /** The open project if it is trusted, else null. */
   getRoot: () => string | null;
   limits?: Partial<McpLimits>;
+  /** For tests, which have no server on the internet. */
+  signInFetch?: FetchLike;
 }
 
 export class McpService implements McpHub {
   readonly #options: McpServiceOptions;
   readonly #limits: McpLimits;
   readonly #connections = new Map<string, Connection>();
+  /** Sign-ins that wait for the person, by server. */
+  readonly #signingIn = new Map<string, AbortController>();
+  /** Why the last sign-in did not work. */
+  readonly #signInProblems = new Map<string, string>();
   #queue: Promise<unknown> = Promise.resolve();
 
   constructor(options: McpServiceOptions) {
@@ -42,6 +50,7 @@ export class McpService implements McpHub {
         config: structuredClone(config),
         state,
         ...(message ? { message } : {}),
+        ...(connection?.challenge && state === "failed" ? { signIn: "needed" as const } : this.#options.keys.grantFor(config) ? { signIn: "active" as const } : {}),
         missingSecrets: missing,
         tools: connection?.state === "ready" ? connection.tools.map(({ name, description }) => ({ name, description })) : [],
       };
@@ -51,7 +60,7 @@ export class McpService implements McpHub {
   #stateOf(config: McpServerConfig, missing: string[], connection: Connection | undefined): [McpServerState["state"], string?] {
     if (!config.enabled) return ["off"];
     if (missing.length > 0) return ["failed", `Enter the value of ${missing.join(", ")}. ${this.#options.keys.persisted ? "It is not stored for this server." : "Without a system keychain, Khula forgets it when it stops."}`];
-    if (connection) return [connection.state, connection.message];
+    if (connection) return [connection.state, connection.state === "failed" ? this.#signInProblems.get(config.name) ?? connection.message : connection.message];
     return ["off", "Starts when a trusted folder is open."];
   }
 
@@ -60,6 +69,7 @@ export class McpService implements McpHub {
       const { state, keys } = this.#options;
       const isNew = !state.mcpServers.some((server) => server.name === config.name);
       if (isNew && state.mcpServers.length >= MAX_SERVERS) throw new CoreError("bad-request", `There can be at most ${MAX_SERVERS} servers.`);
+      this.#endSignIn(config.name);
       await this.#disconnect(config.name);
       // First, so that a crash in between cannot leave secrets behind for a changed server.
       await keys.dropMcp(config.name, config);
@@ -74,6 +84,7 @@ export class McpService implements McpHub {
   remove(name: string): Promise<McpServerState[]> {
     return this.#change(async () => {
       this.#find(name);
+      this.#endSignIn(name);
       await this.#disconnect(name);
       await this.#options.keys.dropMcp(name);
       await this.#options.state.updateMcpServers((servers) => servers.filter((server) => server.name !== name));
@@ -85,6 +96,55 @@ export class McpService implements McpHub {
       this.#find(name);
       await this.#disconnect(name);
     });
+  }
+
+  /** Resolves to the page to sign in at. The person opens it, and the server connects once they have come back. */
+  async signIn(name: string): Promise<{ url: string; host: string }> {
+    const config = this.#find(name);
+    const challenge = this.#connections.get(name)?.challenge;
+    if (config.transport !== "http" || !challenge) throw new CoreError("bad-request", "This server does not ask for a sign-in.");
+    this.#endSignIn(name);
+    const waiting = new AbortController();
+    this.#signingIn.set(name, waiting);
+    const { signInFetch: fetchFn, keys } = this.#options;
+    try {
+      const { page, done } = await beginSignIn({ serverUrl: config.url, challenge, signal: waiting.signal, ...(fetchFn && { fetchFn }) });
+      void done.then(async (grant) => {
+        await this.#change(async () => {
+          // The server may have been changed or removed since.
+          if (waiting.signal.aborted) return;
+          this.#endSignIn(name);
+          await keys.setGrant(config, JSON.stringify(grant));
+          await this.#disconnect(name);
+        });
+      }).catch((error: unknown) => {
+        if (waiting.signal.aborted) return;
+        this.#endSignIn(name);
+        this.#signInProblems.set(name, keys.redact(error instanceof Error ? error.message : "The sign-in did not work."));
+        this.#changed();
+      });
+      return { url: page.href, host: page.host };
+    } catch (error) {
+      if (this.#signingIn.get(name) === waiting) this.#signingIn.delete(name);
+      throw error;
+    }
+  }
+
+  /** Khula forgets the sign-in. The server may still list it. */
+  signOut(name: string): Promise<McpServerState[]> {
+    return this.#change(async () => {
+      const config = this.#find(name);
+      this.#endSignIn(name);
+      await this.#disconnect(name);
+      await this.#options.keys.setGrant(config, "");
+    });
+  }
+
+  #endSignIn(name: string): void {
+    this.#signInProblems.delete(name);
+    const waiting = this.#signingIn.get(name);
+    this.#signingIn.delete(name);
+    waiting?.abort();
   }
 
   #find(name: string): McpServerConfig {
@@ -136,8 +196,17 @@ export class McpService implements McpHub {
       if (!config.enabled || this.#connections.has(config.name)) continue;
       const { values, missing } = keys.forMcp(config);
       if (missing.length > 0) continue;
+      const grant = config.transport === "http" ? readGrant(keys.grantFor(config)) : null;
+      const { signInFetch: fetchFn } = this.#options;
+      const auth = grant && config.transport === "http"
+        ? useGrant({
+          grant, serverUrl: config.url, ...(fetchFn && { fetchFn }),
+          // Not after a sign-out, which must stay one.
+          save: async (next) => { if (keys.grantFor(config)) await keys.setGrant(config, JSON.stringify(next)); },
+        })
+        : null;
       const connection = new Connection({
-        config, secrets: values, root, childEnv,
+        config, secrets: values, root, childEnv, auth,
         limits: this.#limits,
         redact: (text) => keys.redact(text),
         onChange: () => { if (this.#connections.get(config.name) === connection) this.#changed(); },

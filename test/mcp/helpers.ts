@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { FetchLike } from "@modelcontextprotocol/client";
 import { onTestFinished } from "vitest";
 import { childEnv } from "../../src/core/child-env.ts";
 import type { McpLimits } from "../../src/core/mcp/connection.ts";
@@ -27,7 +28,7 @@ export async function startHttpServer(mode = "good") {
 }
 
 /** Ends test servers even when an expectation fails. */
-export async function service(options: { limits?: Partial<McpLimits>; dataDir?: string; persist?: PersistKey; stored?: StoredKeys } = {}) {
+export async function service(options: { limits?: Partial<McpLimits>; dataDir?: string; persist?: PersistKey; stored?: StoredKeys; signInFetch?: FetchLike } = {}) {
   const dataDir = options.dataDir ?? path.join(tempDir(), "data");
   const state = await StateStore.open(dataDir);
   const keys = new KeyRing({ persist: options.persist ?? null, stored: options.stored ?? {} });
@@ -37,6 +38,7 @@ export async function service(options: { limits?: Partial<McpLimits>; dataDir?: 
     state, keys, childEnv,
     emit: (event, data) => { if (event === "mcp.changed") events.push(data as McpServerState[]); },
     getRoot: () => project.root,
+    ...(options.signInFetch && { signInFetch: options.signInFetch }),
     limits: { connectMs: 5_000, callMs: 5_000, retryMs: 20, retries: 1, stableMs: 60_000, ...options.limits },
   });
   onTestFinished(async () => {

@@ -337,6 +337,8 @@ export class Core {
     "mcp.save": ({ config, secrets }) => this.#mcp.save(config, secrets),
     "mcp.remove": ({ name }) => this.#mcp.remove(name),
     "mcp.reconnect": ({ name }) => this.#mcp.reconnect(name),
+    "mcp.signIn": ({ name }) => this.#mcp.signIn(name),
+    "mcp.signOut": ({ name }) => this.#mcp.signOut(name),
 
     "draft.save": async ({ path, content, version }) => {
       const { guard } = this.#open().files;

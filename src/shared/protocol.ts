@@ -395,6 +395,8 @@ export interface McpServerState {
   config: McpServerConfig;
   state: "off" | "connecting" | "ready" | "failed";
   message?: string;
+  /** "needed": the server asks for a sign-in in the browser. "active": Khula holds one. */
+  signIn?: "needed" | "active";
   /** Secrets that have no value now, for example after a restart in a browser. */
   missingSecrets: string[];
   tools: { name: string; description: string }[];
@@ -512,6 +514,9 @@ export interface Methods {
   "mcp.save": [{ config: McpServerConfig; secrets?: Record<string, string> }, McpServerState[]];
   "mcp.remove": [{ name: string }, McpServerState[]];
   "mcp.reconnect": [{ name: string }, McpServerState[]];
+  /** Gives the page to open in a browser. The server chose it: show `host` first. mcp.changed tells how it ended. */
+  "mcp.signIn": [{ name: string }, { url: string; host: string }];
+  "mcp.signOut": [{ name: string }, McpServerState[]];
 
   /** Keeps text that is not saved yet, outside the project. Does nothing for files that usually hold passwords or keys. */
   "draft.save": [{ path: string; content: string; version: string }, null];

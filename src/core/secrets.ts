@@ -31,6 +31,18 @@ function mcpPrefix(config: McpServerConfig): McpSecretId {
   return `mcp:${config.name}:${hash}:`;
 }
 
+const GRANT = ":oauth";
+
+/** The parts of a stored sign-in that must never be shown. */
+function grantSecrets(value: string): string[] {
+  try {
+    const { client, tokens } = JSON.parse(value) as { client?: Record<string, unknown>; tokens?: Record<string, unknown> };
+    return [tokens?.access_token, tokens?.refresh_token, tokens?.id_token, client?.client_secret, client?.registration_access_token].filter((part) => typeof part === "string");
+  } catch {
+    return [];
+  }
+}
+
 /** Holds provider keys and the secrets of MCP servers in memory. A key that was entered wins over the environment. */
 export class KeyRing implements Secrets {
   readonly #environment: StoredKeys = {};
@@ -113,9 +125,18 @@ export class KeyRing implements Secrets {
     for (const [name, value] of Object.entries(values)) await this.set(`${prefix}${name}`, value);
   }
 
+  /** What a sign-in in the browser gave for this exact server. ":" cannot be in the name of a header. */
+  grantFor(config: McpServerConfig): string | undefined {
+    return this.#entered.get(`${mcpPrefix(config)}${GRANT}`);
+  }
+
+  setGrant(config: McpServerConfig, value: string): Promise<void> {
+    return this.set(`${mcpPrefix(config)}${GRANT}`, value);
+  }
+
   /** Forgets every secret saved under this server name, except those `keep` still uses. */
   async dropMcp(server: string, keep?: McpServerConfig): Promise<void> {
-    const kept = new Set(keep?.secretNames.map((name) => mcpPrefix(keep) + name));
+    const kept = new Set(keep && [...keep.secretNames, GRANT].map((name) => mcpPrefix(keep) + name));
     for (const id of [...this.#entered.keys()]) {
       if (id.startsWith(`mcp:${server}:`) && !kept.has(id)) await this.set(id, "");
     }
@@ -124,6 +145,7 @@ export class KeyRing implements Secrets {
   /** Takes keys out of text that is about to be shown or logged. */
   redact(text: string): string {
     const secrets = new Set<string>();
+    for (const [id, value] of this.#entered) if (id.endsWith(GRANT)) for (const part of grantSecrets(value)) secrets.add(part);
     for (const value of [...this.#entered.values(), ...PROVIDERS.map((provider) => this.#environment[provider])]) {
       if (!value) continue;
       secrets.add(value);

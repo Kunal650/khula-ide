@@ -8,6 +8,8 @@ export interface TestHttpServer {
   url: string;
   origin: string;
   redirectTo: string;
+  token: string;
+  challenge: string;
   changeTools(names: string[]): void;
   close(): Promise<void>;
 }

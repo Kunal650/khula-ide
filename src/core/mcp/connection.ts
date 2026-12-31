@@ -2,12 +2,13 @@
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { Client, InsufficientScopeError, ProtocolError, SdkError, SdkErrorCode, SdkHttpError, UnauthorizedError } from "@modelcontextprotocol/client";
+import { type AuthProvider, Client, InsufficientScopeError, ProtocolError, SdkError, SdkErrorCode, SdkHttpError, UnauthorizedError } from "@modelcontextprotocol/client";
 import { z } from "zod";
 import { CoreError, type McpServerConfig, type McpServerState } from "../../shared/protocol.ts";
 import type { McpTool } from "../interfaces.ts";
 import { remoteServer } from "./http.ts";
 import type { ServerLink } from "./link.ts";
+import type { Challenge } from "./oauth.ts";
 import { localServer } from "./stdio.ts";
 import { oneLine, resultText } from "./text.ts";
 
@@ -48,6 +49,8 @@ const toolSchema = z.object({
 export interface ConnectionOptions {
   config: McpServerConfig;
   secrets: Record<string, string>;
+  /** Of a sign-in in the browser, if there was one. */
+  auth: AuthProvider | null;
   /** The open, trusted project. */
   root: string;
   childEnv(): NodeJS.ProcessEnv;
@@ -67,6 +70,8 @@ export class Connection {
   state: McpServerState["state"] = "connecting";
   message: string | undefined;
   tools: McpTool[] = [];
+  /** Set when the server asks for a sign-in that a browser could give. */
+  challenge: Challenge | null = null;
   readonly #stopped = new AbortController();
   readonly #tried = Promise.withResolvers<void>();
   /** Whether the first attempt to connect is still going on. */
@@ -133,6 +138,7 @@ export class Connection {
         if (this.#ended !== lost.resolve || signal.aborted) return;
         stable = setTimeout(worked, this.options.limits.stableMs);
         this.state = "ready";
+        this.challenge = null;
         this.#endFirstTry();
         this.options.onChange();
       });
@@ -172,7 +178,7 @@ export class Connection {
     const local = config.transport === "stdio";
     const link = config.transport === "stdio"
       ? localServer({ command: config.command, args: config.args, cwd: root, env: { ...this.options.childEnv(), ...secrets } })
-      : remoteServer({ url: config.url, headers: secrets });
+      : remoteServer({ url: config.url, headers: secrets, auth: this.options.auth, onChallenge: (challenge) => { if (!hasToken(config)) this.challenge = challenge; } });
     // Of all that a server can ask of a client, only a local one gets an answer,
     // and only to this: where the project is. No sampling, no questions to the person.
     const client = new Client({ name: "khula", version: "1.0.0" }, {
@@ -302,7 +308,7 @@ export class Connection {
     } else {
       const ending = link?.ending();
       if (ending) return { message: ending, retry: false };
-      const known = httpProblem(error, config.secretNames.length > 0);
+      const known = httpProblem(error, hasToken(config) ? "token" : this.options.auth ? "sign-in" : "none");
       if (known) return known;
     }
     if (error instanceof ProtocolError) return { message: `The server refused the connection: ${oneLine(redact(error.message))}`, retry: false };
@@ -312,17 +318,23 @@ export class Connection {
   }
 }
 
+/** The person entered a token by hand, so a sign-in is not what is missing. */
+const hasToken = (config: McpServerConfig): boolean => config.secretNames.some((name) => name.toLowerCase() === "authorization");
+
 const NOT_THE_CONNECTION = new Set<string>([
   SdkErrorCode.InvalidResult, SdkErrorCode.UnsupportedResultType, SdkErrorCode.InputRequiredRoundsExceeded, SdkErrorCode.CapabilityNotSupported,
 ]);
 
-function httpProblem(error: unknown, hasSecrets: boolean): Problem | null {
+function httpProblem(error: unknown, has: "token" | "sign-in" | "none"): Problem | null {
   for (let cause = error, depth = 0; cause instanceof Error && depth < 6; cause = cause.cause, depth++) {
     const status = cause instanceof SdkHttpError ? cause.status : undefined;
     if (cause instanceof UnauthorizedError || cause instanceof InsufficientScopeError || status === 401 || status === 403) {
       return {
         retry: false,
-        message: `${hasSecrets ? "The server did not accept the secret headers." : "The server asks for a sign-in."} Khula cannot sign in with a browser (OAuth). If the service gives out access tokens, add one as a secret header, such as Authorization with the value "Bearer" and the token.`,
+        message: has === "token" ? "The server did not accept the secret headers."
+          : status === 403 || cause instanceof InsufficientScopeError ? "The server does not allow this (HTTP 403). The account may lack a right, or the server needs a secret header."
+          : has === "sign-in" ? "The server no longer accepts the sign-in. Sign in again."
+          : "The server asks for a sign-in. Do that in your browser with \"Sign in\". Or, if the service gives out access tokens, add one as a secret header, such as Authorization with the value \"Bearer\" and the token.",
       };
     }
     if (status !== undefined && status >= 300 && status < 400) {

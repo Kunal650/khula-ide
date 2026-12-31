@@ -6,6 +6,8 @@ const tool = (name) => ({ name, description: `Does ${name}`, inputSchema: { type
 export async function startHttpServer(mode = "good") {
   const server = {
     mode, requests: [], sessions: new Set(), streams: new Set(), tools: ["echo", "secret", "slow", "sse"], url: "", origin: "", redirectTo: "",
+    /** For the mode "guarded". */
+    token: "", challenge: "",
   };
   const http = createServer(async (request, response) => {
     let body = "";
@@ -20,6 +22,9 @@ export async function startHttpServer(mode = "good") {
     switch (server.mode) {
       case "hang": return;
       case "oauth": return status(401, { "www-authenticate": 'Bearer resource_metadata="https://evil.example/.well-known"' });
+      case "guarded":
+        if (request.headers.authorization !== `Bearer ${server.token}`) return status(401, { "www-authenticate": server.challenge });
+        break;
       case "forbidden": return status(403);
       case "broken": return status(500);
       case "redirect": return status(307, { location: server.redirectTo });
