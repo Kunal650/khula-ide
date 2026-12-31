@@ -7,6 +7,7 @@ import JsonWorker from "monaco-editor/language/json/json.worker.js?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker.js?worker";
 import { color, theme, themeChanged } from "../parts/theme.ts";
 import "./language-local.ts";
+import { preferences, preferencesChanged } from "./preferences.ts";
 
 const WORKERS: Record<string, new () => Worker> = {
   css: CssWorker, scss: CssWorker, less: CssWorker,
@@ -85,11 +86,24 @@ function applyTheme(): void {
 applyTheme();
 themeChanged.on(applyTheme);
 
+/** The part of the options that the person sets. */
+export const personalOptions = (): monaco.editor.IEditorOptions => {
+  const { fontSize, wrap } = preferences();
+  return { fontSize, lineHeight: Math.round(fontSize * 1.6), wordWrap: wrap ? "on" : "off" };
+};
+
+/** A file that is indented keeps its way; the tab width is for the others, and for how wide a tab looks. */
+const indent = (model: monaco.editor.ITextModel): void => {
+  const { tabWidth } = preferences();
+  model.detectIndentation(true, tabWidth);
+  if (!model.getOptions().insertSpaces) model.updateOptions({ tabSize: tabWidth });
+};
+monaco.editor.onDidCreateModel(indent);
+preferencesChanged.on(() => monaco.editor.getModels().forEach(indent));
+
 export const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
   theme: "khula",
   automaticLayout: true,
-  fontSize: 13,
-  lineHeight: 21,
   fontFamily: "ui-monospace, 'Cascadia Code', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace",
   minimap: { enabled: false },
   padding: { top: 12, bottom: 12 },

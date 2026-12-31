@@ -217,16 +217,24 @@ function toMessages(system: string, messages: Message[]): ChatMessage[] {
       continue;
     }
     const texts: string[] = [];
+    const images: OpenAI.Chat.Completions.ChatCompletionContentPartImage[] = [];
     for (const part of message.parts) {
       if (part.type === "text") texts.push(part.text);
-      else out.push({ role: "tool", tool_call_id: part.callId, content: part.output || "(no output)" });
+      else if (part.type === "image") {
+        if (part.data) images.push({ type: "image_url", image_url: { url: `data:${part.mediaType};base64,${part.data}` } });
+      } else out.push({ role: "tool", tool_call_id: part.callId, content: part.output || "(no output)" });
     }
-    if (texts.length === 0) continue;
+    if (texts.length === 0 && images.length === 0) continue;
     const text = texts.join("\n\n");
     // Many chat templates fail on two user messages in a row.
     const last = out.at(-1);
-    if (last?.role === "user") last.content = `${last.content as string}\n\n${text}`;
-    else out.push({ role: "user", content: text });
+    const before = last?.role === "user" ? last.content : null;
+    // Many local servers read only plain text, so parts are for images alone.
+    const content = images.length === 0 && (before === null || typeof before === "string")
+      ? [before, text].filter((part) => part !== null).join("\n\n")
+      : [...(typeof before === "string" ? [{ type: "text" as const, text: before }] : before ?? []), ...images, ...(text ? [{ type: "text" as const, text }] : [])];
+    if (last?.role === "user") last.content = content;
+    else out.push({ role: "user", content });
   }
   return out;
 }

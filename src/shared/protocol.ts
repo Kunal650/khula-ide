@@ -163,6 +163,18 @@ export interface PermissionReply {
 }
 
 /** What the chat shows. Persisted, and replayed when a session is reopened. */
+export type ImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
+export interface NewImage {
+  type: ImageType;
+  /** Base64. */
+  data: string;
+}
+/** An image that belongs to a session. Its content comes from session.image. */
+export interface SentImage {
+  id: string;
+  type: ImageType;
+}
+
 export type TranscriptItem =
   | {
       type: "user";
@@ -171,6 +183,7 @@ export type TranscriptItem =
       at: string;
       /** Sent while the agent worked, and not read by it yet. */
       waiting?: boolean;
+      images?: SentImage[];
     }
   | { type: "assistant"; id: string; text: string; at: string }
   | {
@@ -254,6 +267,18 @@ export interface TextEdit {
   range: Range;
   newText: string;
 }
+/** One edit of a plan, with the text around it on its line. Long text is cut. */
+export interface PlannedEdit extends TextEdit {
+  oldText: string;
+  lead: string;
+  tail: string;
+}
+export interface FileEdits {
+  path: string;
+  /** Of the text that the edits fit. */
+  version: string;
+  edits: PlannedEdit[];
+}
 export interface SignatureHelp {
   signatures: { label: string; documentation?: string; parameters: { label: string }[] }[];
   activeSignature: number;
@@ -321,6 +346,16 @@ export interface Methods {
     { query: string; regex?: boolean; caseSensitive?: boolean },
     { matches: SearchMatch[]; truncated: boolean },
   ];
+  /** What replacing would change. Nothing is written before edits.apply. `skipped`: files that cannot be edited safely. */
+  "search.replace": [
+    { query: string; regex?: boolean; caseSensitive?: boolean; replacement: string },
+    { files: FileEdits[]; truncated: boolean; skipped: string[] },
+  ];
+  /** Changes nothing when one of the files is not as it was in the preview. */
+  "edits.apply": [
+    { files: { path: string; version: string; edits: TextEdit[] }[] },
+    { changed: string[]; failed: { path: string; message: string }[] },
+  ];
   "search.files": [{ query: string }, string[]];
 
   "git.status": [Record<string, never>, GitStatus];
@@ -359,6 +394,10 @@ export interface Methods {
   "lsp.definition": [{ path: string; position: Position }, Location[]];
   "lsp.references": [{ path: string; position: Position }, Location[]];
   "lsp.signature": [{ path: string; position: Position }, SignatureHelp | null];
+  /** Where a new name would go. Nothing is written before edits.apply. */
+  "lsp.rename": [{ path: string; position: Position; newName: string }, { files: FileEdits[] }];
+  /** With the project's own formatter, or else its language server. Null when there is neither. */
+  "lsp.format": [{ path: string; content: string; tabSize: number; insertSpaces: boolean }, { content: string; by: string } | null];
   "lsp.status": [Record<string, never>, LanguageServerStatus[]];
 
   "mcp.list": [Record<string, never>, McpServerState[]];
@@ -390,7 +429,9 @@ export interface Methods {
   "session.delete": [{ id: string }, null];
   "session.setMode": [{ id: string; mode: AgentMode }, null];
   /** Returns at once; progress arrives as events. While the agent works, it reads the message before its next step. */
-  "session.send": [{ id: string; text: string }, null];
+  /** The text may be empty when there are images. */
+  "session.send": [{ id: string; text: string; images?: NewImage[] }, null];
+  "session.image": [{ id: string; image: string }, NewImage];
   "session.stop": [{ id: string }, null];
   "session.reply": [{ id: string; requestId: string; reply: PermissionReply }, null];
   /** Restores the files in lastChange, or all of changedFiles. Command side effects are not undone. */

@@ -1,5 +1,5 @@
 import { Worker } from "node:worker_threads";
-import { CoreError, type SearchMatch } from "../../shared/protocol.ts";
+import { CoreError, type SearchMatch, type TextEdit } from "../../shared/protocol.ts";
 
 export interface SearchWorkerData {
   root: string;
@@ -7,6 +7,7 @@ export interface SearchWorkerData {
 }
 export type SearchJob =
   | { type: "text"; source: string; flags: string; limit: number; budgetMs: number; skipSecrets: boolean }
+  | { type: "replace"; source: string; flags: string; replacement: string; template: boolean; limit: number; budgetMs: number }
   | { type: "files"; query: string; limit: number; generation: number };
 export type SearchReply =
   | { type: "alive" }
@@ -19,6 +20,8 @@ const STALL_MS = 2_500;
 const TEXT_BUDGET_MS = 15_000;
 const DEFAULT_LIMIT = 1_000;
 const MAX_LIMIT = 10_000;
+/** More than a person looks through at once. */
+const MAX_REPLACED = 2_000;
 
 // The build puts the bundled worker next to main.js under the same name.
 const workerUrl = new URL(
@@ -129,15 +132,19 @@ export class Searcher {
   async text(q: { query: string; regex?: boolean; caseSensitive?: boolean; limit?: number; skipSecrets?: boolean }):
     Promise<{ matches: SearchMatch[]; truncated: boolean; skipped?: number }> {
     if (q.query === "") return { matches: [], truncated: false };
-    const source = q.regex ? q.query : q.query.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
-    const flags = q.caseSensitive ? "g" : "gi";
-    try {
-      new RegExp(source, flags);
-    } catch (error) {
-      throw new CoreError("bad-request", error instanceof Error ? error.message : "Invalid regular expression.");
-    }
+    const { source, flags } = patternOf(q);
     return this.#text.run({
       type: "text", source, flags, limit: clampLimit(q.limit, DEFAULT_LIMIT), budgetMs: TEXT_BUDGET_MS, skipSecrets: q.skipSecrets ?? false,
+    });
+  }
+
+  /** With a regular expression, $1, $<name>, $& and \n work in the replacement. */
+  async replace(q: { query: string; regex?: boolean; caseSensitive?: boolean }, replacement: string):
+    Promise<{ edits: (TextEdit & { path: string })[]; truncated: boolean }> {
+    if (q.query === "") return { edits: [], truncated: false };
+    const { source, flags } = patternOf(q);
+    return this.#text.run({
+      type: "replace", source, flags, replacement, template: q.regex ?? false, limit: MAX_REPLACED, budgetMs: TEXT_BUDGET_MS,
     });
   }
 
@@ -149,6 +156,17 @@ export class Searcher {
     this.#text.close();
     this.#files.close();
   }
+}
+
+function patternOf(q: { query: string; regex?: boolean; caseSensitive?: boolean }): { source: string; flags: string } {
+  const source = q.regex ? q.query : q.query.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+  const flags = q.caseSensitive ? "g" : "gi";
+  try {
+    new RegExp(source, flags);
+  } catch (error) {
+    throw new CoreError("bad-request", error instanceof Error ? error.message : "Invalid regular expression.");
+  }
+  return { source, flags };
 }
 
 function clampLimit(limit: number | undefined, fallback: number): number {

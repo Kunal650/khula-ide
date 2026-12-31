@@ -1,11 +1,13 @@
 /** Where the person writes to the agent, and picks how much it may do. */
-import type { AgentMode } from "../../shared/protocol.ts";
+import type { AgentMode, NewImage } from "../../shared/protocol.ts";
 import { serverOf } from "../../shared/models.ts";
 import { fill, h, rovingKeys } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
+import { dataUrl, isImage, prepareImage } from "../lib/images.ts";
 import { label } from "../lib/visible.ts";
 import { send, setMode, stop } from "../session.ts";
-import { currentMode, store } from "../state.ts";
+import { attempt, toast } from "../parts/toast.ts";
+import { currentMode, projectSwitched, store } from "../state.ts";
 import { currentReference } from "./editor.ts";
 import { chooseModel } from "./models.ts";
 import { openSettings } from "./settings.ts";
@@ -25,14 +27,47 @@ function grow(): void {
   input.style.height = `${Math.min(input.scrollHeight + 2, 220)}px`;
 }
 
+const MAX_IMAGES = 6;
+/** Sent with the next message. */
+let attached: NewImage[] = [];
+let preparing = 0;
+const thumbs = h("div", { class: "attached", role: "group", "aria-label": "Attached images", hidden: true });
+
+function drawAttached(): void {
+  thumbs.hidden = attached.length === 0;
+  fill(thumbs, attached.map((image, i) => h("span", { class: "thumb" },
+    h("img", { src: dataUrl(image), alt: `Attached image ${i + 1}` }),
+    h("button", { type: "button", class: "icon-button", "aria-label": `Remove image ${i + 1}`, title: "Remove", onclick: () => {
+      attached = attached.filter((other) => other !== image);
+      drawAttached();
+      input.focus();
+    } }, icon("close", 12)))));
+}
+
+async function attach(files: File[]): Promise<void> {
+  for (const file of files) {
+    if (attached.length + preparing >= MAX_IMAGES) return toast(`A message can hold ${MAX_IMAGES} images at most.`, "error");
+    preparing++;
+    const image = await attempt(() => prepareImage(file));
+    preparing--;
+    if (image) attached.push(image);
+    drawAttached();
+  }
+}
+
 async function submit(): Promise<void> {
   const text = input.value.trim();
   const { project } = store.state;
-  if (!text || !project || input.readOnly) return;
+  if ((!text && !attached.length) || !project || input.readOnly || preparing) return;
   input.readOnly = true;
-  const sent = await send(text);
+  const images = attached;
+  const sent = await send(text, images);
   input.readOnly = false;
-  if (sent) input.value = "";
+  if (sent) {
+    input.value = "";
+    attached = attached.filter((image) => !images.includes(image));
+    drawAttached();
+  }
   grow();
   input.focus();
 }
@@ -85,6 +120,19 @@ export function composer(): HTMLElement {
   const stopButton = h("button", { type: "button", class: "send stop", "aria-label": "Stop the agent", title: "Stop the agent", onclick: () => void stop() }, icon("stop"), "Stop");
 
   input.addEventListener("input", grow);
+  input.addEventListener("paste", (event) => {
+    const files = [...event.clipboardData?.files ?? []].filter(isImage);
+    // Word processors put a picture of the text beside the text.
+    if (!files.length || event.clipboardData?.getData("text/plain")) return;
+    event.preventDefault();
+    void attach(files);
+  });
+  projectSwitched.on(() => { attached = []; drawAttached(); });
+  const picker = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true, hidden: true, onchange: () => {
+    void attach([...picker.files ?? []]);
+    picker.value = "";
+  } });
+  const attachButton = h("button", { type: "button", class: "icon-button attach", "aria-label": "Attach images", title: "Attach images, or paste one", onclick: () => picker.click() }, icon("image"));
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
@@ -112,8 +160,16 @@ export function composer(): HTMLElement {
     modelButton.title = "Switch to another model";
     fill(modelButton, h("span", null, label(settings.model.model)), icon("down", 12));
   });
-  return h("form", { class: "composer", onsubmit: (event) => { event.preventDefault(); void submit(); } },
-    h("div", { class: "mode-row" }, modes, modelButton, meaning), setup,
-    h("div", { class: "composer-box" }, input, stopButton, sendButton),
+  const form = h("form", { class: "composer", onsubmit: (event) => { event.preventDefault(); void submit(); } },
+    h("div", { class: "mode-row" }, modes, modelButton, meaning), setup, thumbs,
+    h("div", { class: "composer-box" }, attachButton, picker, input, stopButton, sendButton),
     h("p", { id: "composer-hint", class: "composer-hint" }, h("kbd", null, "Enter"), " to send, ", h("kbd", null, "Shift+Enter"), " for a new line"));
+  form.addEventListener("dragover", (event) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
+  form.addEventListener("drop", (event) => {
+    event.preventDefault();
+    const files = [...event.dataTransfer?.files ?? []];
+    void attach(files.filter(isImage));
+    if (files.some((file) => !isImage(file))) toast("Only images can be attached. For a file of the project, write its path.", "error");
+  });
+  return form;
 }

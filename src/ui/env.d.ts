@@ -2,5 +2,6 @@
 interface Window {
   khulaDesktop?: {
     pickFolder?: () => Promise<string | null | undefined>;
+    notify?: (occasion: "approval" | "finished") => Promise<void>;
   };
 }

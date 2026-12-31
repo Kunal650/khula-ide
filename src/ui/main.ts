@@ -12,6 +12,7 @@ import { rpc } from "./lib/rpc.ts";
 import { label } from "./lib/visible.ts";
 import { nextRegion, showView, toggleAgent, toggleSide, toggleTerminal, workbench } from "./layout.ts";
 import { followActivity, openActivity } from "./panels/activity.ts";
+import { renameSymbol } from "./panels/changes.ts";
 import { focusRequest } from "./panels/agent.ts";
 import { focusComposer, mentionCurrent } from "./panels/composer.ts";
 import { activePath, closeTab, focusEditor, hasActiveFile, openFile, saveActive, stepTab } from "./panels/editor.ts";
@@ -77,6 +78,7 @@ register(
   command("next-tab", "Next editor tab", () => stepTab(1), { keys: "Alt+PageDown", enabled: hasProject }),
   command("previous-tab", "Previous editor tab", () => stepTab(-1), { keys: "Alt+PageUp", enabled: hasProject }),
   command("reveal", "Show the open file in the tree", () => { const path = activePath(); showView("files"); if (path) void revealInTree(path); }, { enabled: hasActiveFile }),
+  command("rename-symbol", "Rename symbol in all files", () => void renameSymbol(), { keys: "F2", within: ".code-host", enabled: () => hasActiveFile() && isTrusted() }),
   command("open-folder", "Open another folder", openFolderDialog),
   command("show-files", "Show files", () => showView("files"), { keys: "Mod+Shift+E", enabled: hasProject }),
   command("show-search", "Search in files", () => showView("search"), { keys: "Mod+Shift+F", enabled: hasProject }),

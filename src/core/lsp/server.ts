@@ -350,6 +350,7 @@ export class LanguageServer {
         window: { workDoneProgress: false },
         workspace: {
           configuration: true, workspaceFolders: true, applyEdit: false,
+          workspaceEdit: { documentChanges: true },
           didChangeWatchedFiles: { dynamicRegistration: true },
           diagnostics: { refreshSupport: true },
         },
@@ -360,6 +361,8 @@ export class LanguageServer {
           hover: { contentFormat: text },
           definition: { linkSupport: true },
           references: {},
+          rename: {},
+          formatting: {},
           signatureHelp: {
             signatureInformation: { documentationFormat: text, parameterInformation: { labelOffsetSupport: true }, activeParameterSupport: true },
           },

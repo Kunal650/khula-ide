@@ -8,16 +8,19 @@ and checks its work. Nothing changes until you approve it, everything it sends
 or does is in a log you can read, and one button undoes its edits: those of the
 last request, or all of them.
 
-> **Status: early alpha (0.3).** It works end to end in our tests. The tests use a
+> **Status: early alpha (0.4).** It works end to end in our tests. The tests use a
 > scripted stand-in for the model. One small task with a real model (Gemini on
 > Windows) has worked too, so more runs with real models are needed. See
 > [what is tested](docs/TRANSPARENCY.md#what-has-and-has-not-been-tested).
 
 ## What it does
 
-- **Editor**: tabs, file tree, quick open, project search, Git staging and commits, terminals
-- **Language support**: errors, completion, hover help, go to definition and find references for TypeScript, JavaScript and Python
-- **Agent**: streams its answer, reads, searches, edits files, runs commands, and can be stopped at any time. A message you send while it works is read before its next step
+- **Editor**: tabs, file tree, quick open, project search and replace with a preview, terminals, and settings for font size, tabs, wrapping, saving and formatting
+- **Language support**: errors, completion, hover help, go to definition and find references, rename in all files and format for TypeScript, JavaScript and Python. A project's own Prettier, Biome, Ruff or Black is used if it has one
+- **Git**: stage, commit, discard, switch and create branches, push and pull
+- **Agent**: streams its answer, reads, searches, edits files, runs commands, and can be stopped at any time. A message you send while it works is read before its next step. It sees the type errors its edits cause and can correct them
+- **Images**: paste, drop or attach screenshots, for models that accept images
+- **Notifications**: when the agent needs your answer or has finished while you are in another window
 - **Three modes**: *Ask* before every change (the default), *Plan* first, or *Auto-edit*
 - **Review**: accept or reject each change in an edit separately, with hidden characters made visible
 - **MCP tools**: connect local or remote MCP servers; the agent asks before it uses a tool
@@ -74,7 +77,7 @@ Put instructions for the agent in an `AGENTS.md` file at the root of your projec
 
 ## Not there yet
 
-- Rename across files, and languages other than TypeScript, JavaScript and Python
+- Git history and merge conflicts, and languages other than TypeScript, JavaScript and Python
 - Sign-in (OAuth) for remote MCP servers, the Agent Client Protocol, hooks and subagents
 - Extensions
 - Signed installers and automatic updates

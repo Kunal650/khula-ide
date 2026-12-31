@@ -194,6 +194,9 @@ function toMessages(messages: Message[]): MessageParam[] {
     if (message.role === "user") {
       const content: ContentParam[] = message.parts.flatMap((part): ContentParam[] => {
         if (part.type === "text") return part.text.trim() ? [{ type: "text", text: part.text }] : [];
+        if (part.type === "image") {
+          return part.data ? [{ type: "image", source: { type: "base64", media_type: part.mediaType, data: part.data } }] : [];
+        }
         return [{
           type: "tool_result",
           tool_use_id: part.callId,

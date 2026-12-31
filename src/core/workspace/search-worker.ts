@@ -6,7 +6,7 @@
  */
 import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
-import type { SearchMatch } from "../../shared/protocol.ts";
+import type { SearchMatch, TextEdit } from "../../shared/protocol.ts";
 import { fuzzyRank } from "./fuzzy.ts";
 import { isSecretFile } from "./secret-files.ts";
 import type { SearchJob, SearchReply, SearchWorkerData } from "./search.ts";
@@ -29,22 +29,68 @@ function beat(): void {
   port.postMessage({ type: "alive" } satisfies SearchReply);
 }
 
+/** The text of each file that a search looks at, or null for one that it leaves out. */
+function* texts(leaveOut: (file: string) => boolean): Generator<{ file: string; lines: string[] | null }> {
+  for (const file of walkFiles(root, forbidden, beat)) {
+    beat();
+    if (leaveOut(file)) {
+      yield { file, lines: null };
+      continue;
+    }
+    const bytes = readRegular(path.join(root, file), MAX_FILE_BYTES);
+    if (!bytes || bytes.includes(0)) continue;
+    yield { file, lines: bytes.toString("utf8").replace(/^\uFEFF/, "").split(/\r\n|\n|\r/) };
+  }
+}
+
+function replaceText(job: Extract<SearchJob, { type: "replace" }>): { edits: (TextEdit & { path: string })[]; truncated: boolean } {
+  const edits: (TextEdit & { path: string })[] = [];
+  const deadline = Date.now() + job.budgetMs;
+  const pattern = new RegExp(job.source, job.flags);
+  for (const { file, lines } of texts(() => false)) {
+    if (Date.now() > deadline) return { edits, truncated: true };
+    for (const [i, line] of (lines ?? []).entries()) {
+      if (i % 200 === 199) beat();
+      pattern.lastIndex = 0;
+      for (let hit = pattern.exec(line); hit; hit = pattern.exec(line)) {
+        if (hit[0] === "") pattern.lastIndex++;
+        const newText = job.template ? expand(job.replacement, hit) : job.replacement;
+        if (newText === hit[0]) continue;
+        if (edits.length >= job.limit) return { edits, truncated: true };
+        const at = { line: i + 1, column: hit.index + 1 };
+        edits.push({ path: file, range: { start: at, end: { line: at.line, column: at.column + hit[0].length } }, newText });
+      }
+    }
+  }
+  return { edits, truncated: false };
+}
+
+/** What String.replace makes of a replacement, and \\n and \\t, which cannot be typed in a one-line field. */
+function expand(template: string, hit: RegExpExecArray): string {
+  return template.replace(/\\([nt\\])|\$(?:([$&])|(\d\d?)|<([^>]*)>)/g, (all, escape?: string, sign?: string, number?: string, name?: string) => {
+    if (escape) return { n: "\n", t: "\t" }[escape] ?? "\\";
+    if (sign) return sign === "$" ? "$" : hit[0];
+    if (name !== undefined) return hit.groups ? hit.groups[name] ?? "" : all;
+    // "$12" is group 12, or group 1 and a "2" when there are fewer.
+    for (const digits of [number!, number![0]!]) {
+      if (Number(digits) > 0 && Number(digits) < hit.length) return (hit[Number(digits)] ?? "") + number!.slice(digits.length);
+    }
+    return all;
+  });
+}
+
 function searchText(job: Extract<SearchJob, { type: "text" }>): { matches: SearchMatch[]; truncated: boolean; skipped?: number } {
   const matches: SearchMatch[] = [];
   let skipped = 0;
   const result = (truncated: boolean) => ({ matches, truncated, ...(job.skipSecrets ? { skipped } : {}) });
   const deadline = Date.now() + job.budgetMs;
   const pattern = new RegExp(job.source, job.flags);
-  for (const file of walkFiles(root, forbidden, beat)) {
+  for (const { file, lines } of texts((name) => job.skipSecrets && isSecretFile(path.join(root, name)))) {
     if (Date.now() > deadline) return result(true);
-    beat();
-    if (job.skipSecrets && isSecretFile(path.join(root, file))) {
+    if (!lines) {
       skipped++;
       continue;
     }
-    const bytes = readRegular(path.join(root, file), MAX_FILE_BYTES);
-    if (!bytes || bytes.includes(0)) continue;
-    const lines = bytes.toString("utf8").replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
     for (let i = 0; i < lines.length; i++) {
       if (i % 200 === 199) beat();
       const line = lines[i]!;
@@ -81,7 +127,7 @@ function searchFiles(job: Extract<SearchJob, { type: "files" }>): string[] {
 port.on("message", (job: SearchJob) => {
   let reply: SearchReply;
   try {
-    reply = { type: "done", result: job.type === "text" ? searchText(job) : searchFiles(job) };
+    reply = { type: "done", result: job.type === "text" ? searchText(job) : job.type === "replace" ? replaceText(job) : searchFiles(job) };
   } catch (error) {
     reply = { type: "failed", message: error instanceof Error ? error.message : "Search failed." };
   }

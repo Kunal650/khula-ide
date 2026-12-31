@@ -1,6 +1,7 @@
 /** The open agent session: loads it, applies core events, sends the person's actions. */
-import type { AgentMode, PermissionReply, SessionState, TranscriptItem } from "../shared/protocol.ts";
+import type { AgentMode, NewImage, PermissionReply, SessionState, TranscriptItem } from "../shared/protocol.ts";
 import { errorCode, rpc } from "./lib/rpc.ts";
+import { notify } from "./lib/notify.ts";
 import { load, save } from "./lib/storage.ts";
 import { announce, announceUrgent } from "./parts/announce.ts";
 import { attempt, toast, toastError } from "./parts/toast.ts";
@@ -81,7 +82,7 @@ export async function setMode(mode: AgentMode): Promise<void> {
 export const trustChange: { saved: Promise<unknown> } = { saved: Promise.resolve() };
 
 /** Returns false when the message was not accepted, so the composer keeps the text. */
-export async function send(text: string): Promise<boolean> {
+export async function send(text: string, images: NewImage[] = []): Promise<boolean> {
   await trustChange.saved;
   try {
     let id = store.state.session?.id;
@@ -95,7 +96,7 @@ export async function send(text: string): Promise<boolean> {
       }
       show(created);
     }
-    await rpc.call("session.send", { id, text });
+    await rpc.call("session.send", { id, text, ...(images.length > 0 && { images }) });
     return true;
   } catch (error) {
     toastError(error);
@@ -168,6 +169,7 @@ export function listenToSession(): void {
   rpc.on("session.status", ({ sessionId, ...status }) => {
     const { session, waitingElsewhere } = store.state;
     if (session?.id !== sessionId) {
+      if (status.pending.length > (waitingElsewhere[sessionId] ?? 0)) notify("approval");
       store.set({ waitingElsewhere: { ...waitingElsewhere, [sessionId]: status.pending.length } });
       return;
     }
@@ -176,6 +178,8 @@ export function listenToSession(): void {
     for (const request of status.pending) {
       if (!known.has(request.id)) announceUrgent(`The agent asks to approve ${REQUEST_NAMES[request.kind]}.`);
     }
+    if (status.pending.some((request) => !known.has(request.id))) notify("approval");
+    else if (session.running && !status.running) notify("finished");
     if (status.running !== session.running) {
       if (!status.running) speakFinished(true);
       announce(status.running ? "The agent is working." : "The agent has finished.");

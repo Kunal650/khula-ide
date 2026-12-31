@@ -66,10 +66,11 @@ export function createAgentService(deps: AgentDeps, opts: AgentServiceOptions = 
       await (await get(id)).setMode(mode);
       return null;
     },
-    "session.send": async ({ id, text }) => {
-      await (await get(id)).send(text);
+    "session.send": async ({ id, text, images }) => {
+      await (await get(id)).send(text, images);
       return null;
     },
+    "session.image": async ({ id, image }) => (await get(id)).image(image),
     "session.stop": async ({ id }) => {
       await (await get(id)).stop();
       return null;

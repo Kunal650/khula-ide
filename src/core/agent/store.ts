@@ -45,6 +45,8 @@ export interface SessionData {
   floorTokens: number;
   /** Whether propose_plan is among the tools offered. */
   offersPlan: boolean;
+  /** The model server that refused images: it gets words in their place. */
+  noImagesAt: string;
   /** Raised to stop sending vendor content the vendor no longer accepts. */
   rawEpoch: number;
 
@@ -83,6 +85,7 @@ export function newSession(): SessionData {
     lastInputTokens: 0,
     floorTokens: 0,
     offersPlan: false,
+    noImagesAt: "",
     rawEpoch: 0,
     endpoint: "",
     filesInHistory: [],

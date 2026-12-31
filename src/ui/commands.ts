@@ -7,6 +7,8 @@ export interface Command {
   keys?: string;
   /** Also works while the terminal has focus, where most Ctrl keys belong to the shell. */
   inTerminal?: boolean;
+  /** The keys belong to this part of the window only. Elsewhere they keep their other meaning. */
+  within?: string;
   enabled?: () => boolean;
   run: () => void;
 }
@@ -53,6 +55,7 @@ export function listenForShortcuts(): void {
     if (!command) return;
     const target = event.target instanceof Element ? event.target : null;
     if (target?.closest(".xterm") && !command.inTerminal) return;
+    if (command.within && !target?.closest(command.within)) return;
     // A modal other than the picker owns the keyboard.
     if (document.querySelector("dialog[open]:not(.picker)")) {
       if (command.keys?.includes("Mod")) event.preventDefault();

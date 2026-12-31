@@ -4,6 +4,8 @@ import { sameModel, serverOf } from "../../shared/models.ts";
 import { setTrust } from "../app.ts";
 import { fill, h, uid } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
+import { allowNotifications } from "../lib/notify.ts";
+import { LIMITS, preferences, setPreference } from "../lib/preferences.ts";
 import { rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { openDialog } from "../parts/dialog.ts";
@@ -215,6 +217,34 @@ function looksSection(): HTMLElement {
   return h("section", { class: "settings-section" }, h("h3", null, "Appearance"), field("Theme", select));
 }
 
+function editorSection(): HTMLElement {
+  const now = preferences();
+  const number = (key: "fontSize" | "tabWidth"): HTMLInputElement => {
+    const input = h("input", { type: "number", ...LIMITS[key], step: 1, value: now[key], onchange: () => {
+      if (Number.isInteger(input.valueAsNumber)) setPreference(key, input.valueAsNumber);
+      input.value = String(preferences()[key]);
+    } });
+    return input;
+  };
+  const check = (key: "wrap" | "autosave" | "formatOnSave" | "notify", text: string, hint?: string): HTMLElement => {
+    const box = h("input", { type: "checkbox", id: uid(key), checked: now[key], onchange: async () => {
+      if (key === "notify" && box.checked && !(await allowNotifications())) {
+        box.checked = false;
+        toastError(new Error("This browser does not let Khula show notifications."));
+      }
+      setPreference(key, box.checked);
+    } });
+    return h("div", { class: "check" }, box, h("label", { for: box.id }, text), hint ? h("p", { class: "hint-text" }, hint) : null);
+  };
+  return h("section", { class: "settings-section" }, h("h3", null, "Editor"),
+    h("div", { class: "columns" }, field("Font size", number("fontSize")),
+      field("Tab width", number("tabWidth"), "A file that is already indented keeps its own way.")),
+    check("wrap", "Wrap long lines"),
+    check("autosave", "Save by itself", "A second after you stop typing."),
+    check("formatOnSave", "Format when I save", "With the project\u2019s own Prettier, Biome, Ruff or Black, or else the language server. Needs a trusted folder."),
+    check("notify", "Tell me when the agent needs an answer or has finished", "A system notification, only while you are in another window."));
+}
+
 export function openSettings(): void {
   const { settings } = store.state;
   if (!settings || document.querySelector(".settings")) return;
@@ -225,5 +255,5 @@ export function openSettings(): void {
   });
   const model = modelSection(settings, key.show, check.run);
   model.checkSlot.append(check.element);
-  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), projectSection(), looksSection()], onClose: closeMcpSection });
+  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), projectSection(), editorSection(), looksSection()], onClose: closeMcpSection });
 }

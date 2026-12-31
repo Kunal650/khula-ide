@@ -9,6 +9,7 @@ const MAX_LABEL = 500;
 const MAX_DETAIL = 2_000;
 const MAX_MARKDOWN = 20_000;
 const MAX_EDIT = 100_000;
+const MAX_WORKSPACE_EDITS = 10_000;
 export const MAX_DIAGNOSTICS = 1_000;
 export const MAX_LOCATIONS = 2_000;
 
@@ -92,6 +93,34 @@ export function toDiagnostics(value: unknown): Diagnostic[] {
     .sort((a, b) => SEVERITIES.indexOf(a.severity) - SEVERITIES.indexOf(b.severity))
     .slice(0, MAX_DIAGNOSTICS)
     .sort((a, b) => a.range.start.line - b.range.start.line || a.range.start.column - b.range.start.column);
+}
+
+/**
+ * The edits of a whole project by file, or null when a part is unusable or outside
+ * the project: half a change would break the program.
+ */
+export function toWorkspaceEdit(value: unknown, uris: Uris): Map<string, TextEdit[]> | null {
+  if (!isObj(value)) return null;
+  const parts: [unknown, unknown][] = Array.isArray(value.documentChanges)
+    // Without "edits" it creates, moves or deletes a file.
+    ? value.documentChanges.map((item) => (isObj(item) && isObj(item.textDocument) ? [item.textDocument.uri, item.edits] : [null, null]))
+    : isObj(value.changes) ? Object.entries(value.changes) : [];
+  const found = new Map<string, TextEdit[]>();
+  let count = 0;
+  for (const [uri, raw] of parts) {
+    const path = uris.toPath(uri);
+    if (path === null || !Array.isArray(raw)) return null;
+    const edits = raw.map(toEdit);
+    if (!edits.every((edit) => edit !== null) || (count += edits.length) > MAX_WORKSPACE_EDITS) return null;
+    if (edits.length > 0) found.set(path, [...found.get(path) ?? [], ...edits]);
+  }
+  return found;
+}
+
+/** All edits of one text, or null when one is unusable. */
+export function toTextEdits(value: unknown): TextEdit[] | null {
+  const edits = list(value).map(toEdit);
+  return edits.every((edit) => edit !== null) ? edits : null;
 }
 
 function toEdit(value: unknown): TextEdit | null {

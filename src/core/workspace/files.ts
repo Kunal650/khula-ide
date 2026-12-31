@@ -227,6 +227,11 @@ export class ProjectFiles implements Workspace {
     return this.#search.text(q);
   }
 
+  /** What replacing would change. */
+  searchReplace(q: Parameters<Searcher["replace"]>[0], replacement: string): ReturnType<Searcher["replace"]> {
+    return this.#search.replace(q, replacement);
+  }
+
   searchFiles(query: string, limit?: number): Promise<string[]> {
     return this.#search.files(query, limit);
   }

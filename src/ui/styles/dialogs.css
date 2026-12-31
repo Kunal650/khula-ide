@@ -23,7 +23,7 @@ dialog::backdrop { background: rgb(10 14 11 / 50%); }
 .hint-text { font-size: 12px; }
 .presets { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .model-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 168px; overflow-y: auto; padding: 8px; border: 1px solid var(--line); border-radius: 6px; }
-.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s3); }
+.columns { display: grid; align-items: start; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--s3); }
 .check { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; align-items: center; }
 .check label { font-weight: 500; color: var(--ink); }
 .check p { grid-column: 2; }
@@ -109,3 +109,15 @@ dialog::backdrop { background: rgb(10 14 11 / 50%); }
 .secret-rows { display: grid; gap: 6px; }
 .secret-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 6px; align-items: center; }
 .settings-section input[readonly] { background: transparent; }
+
+/* Changes across files */
+.changes { width: min(820px, calc(100vw - 32px)); }
+.change-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+.change-head, .change-row { display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 6px; }
+.change-head small { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.change-row { padding-inline-start: 26px; }
+.change-row:hover { background: var(--hover); }
+.change-row code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; font-size: 12px; }
+.change-row del { color: var(--removed); background: color-mix(in srgb, var(--removed) 14%, transparent); }
+.change-row ins { color: var(--added); background: color-mix(in srgb, var(--added) 14%, transparent); text-decoration: none; }
+.change-file input { flex: none; margin: 0; }

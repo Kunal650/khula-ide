@@ -148,6 +148,20 @@ async function run(target) {
     await page.keyboard.press("Enter");
     await until(async () => /42\s*khula/.test(await screen.innerText()), "the shell answers", 20_000);
     await shoot("terminal");
+
+    // An image reaches the model as an image.
+    const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    await page.locator(".composer input[type=file]").setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from(png, "base64") });
+    await page.getByAltText("Attached image 1").waitFor();
+    await page.getByLabel("Message to the agent").fill("What is this?");
+    await page.keyboard.press("Enter");
+    await page.getByRole("log").getByAltText("Image 1").waitFor();
+    await until(() => model.requests.length === 5, "the model is asked");
+    assert.match(JSON.stringify(model.requests[4].messages.at(-1)), /"image_url":\{"url":"data:image\/png;base64,/);
+    if (target === "desktop") {
+      assert.equal(await page.evaluate(() => window.khulaDesktop.notify("approval")), undefined);
+      assert.match(await page.evaluate(() => window.khulaDesktop.notify("other words").catch((error) => error.message)), /Not allowed/);
+    }
     assert.deepEqual(problems, []);
   } catch (error) {
     await shoot("failure");
@@ -165,7 +179,7 @@ async function run(target) {
     await second.page.getByRole("treeitem", { name: "basket.mjs", exact: true }).waitFor();
     assert.equal(await second.page.getByRole("button", { name: "Trust this folder" }).count(), 0);
     // The chat and the open files are back as well.
-    await second.page.getByRole("log").getByText("Fixed: the total now counts quantities").waitFor();
+    await second.page.getByRole("log").getByText("Fixed: the total now counts quantities").first().waitFor();
     await second.page.getByRole("tab", { name: "typed.py", exact: true }).waitFor();
   } finally {
     await second.close();

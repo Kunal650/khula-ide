@@ -139,6 +139,12 @@ describe("Anthropic", () => {
     ]);
   });
 
+  test("messages: an image is an image block", async () => {
+    const s = await server(anthropic("end_turn", [textBlock("x")]));
+    await claude(s.url).stream(request({ messages: [{ role: "user", parts: [{ type: "image", id: "i", mediaType: "image/jpeg", data: "AAAA" }] }] }));
+    expect(s.seen[0]!.body.messages[0].content[0]).toMatchObject({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: "AAAA" } });
+  });
+
   test("after a fallback in mid-answer, what the first model left unfinished is not replayed", async () => {
     const fallback = { type: "fallback", from: { model: "claude-opus-5-6" }, to: { model: "claude-sonnet-5-5" }, trigger: null };
     const iterations = [
@@ -363,6 +369,19 @@ describe("OpenAI-compatible", () => {
       { role: "assistant", content: null, tool_calls: [{ id: "t1", type: "function", function: { name: "n", arguments: "{\"x\":1}" } }] },
       { role: "tool", tool_call_id: "t1", content: "out" }, { role: "user", content: "note" },
     ]);
+  });
+
+  test("images are parts beside the text, also when two messages are joined", async () => {
+    const s = await server(openai(delta({ content: "ok" }, "stop")));
+    await local(s.url).stream(request({ messages: [
+      { role: "user", parts: [{ type: "text", text: "a" }] },
+      { role: "user", parts: [{ type: "image", id: "i", mediaType: "image/png", data: "AAAA" }, { type: "text", text: "b" }] },
+      { role: "user", parts: [{ type: "text", text: "c" }] },
+    ] }));
+    expect(s.seen[0]!.body.messages.slice(1)).toEqual([{ role: "user", content: [
+      { type: "text", text: "a" }, { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } },
+      { type: "text", text: "b" }, { type: "text", text: "c" },
+    ] }]);
   });
 
   test("errors", async () => {

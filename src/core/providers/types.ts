@@ -1,5 +1,5 @@
 /** The one shape the agent uses to talk to a model, whatever the vendor. */
-import type { ModelConfig } from "../../shared/protocol.ts";
+import type { ImageType, ModelConfig } from "../../shared/protocol.ts";
 
 export interface ToolSpec {
   name: string;
@@ -23,7 +23,15 @@ export interface ToolResult {
   isError: boolean;
 }
 
-export type UserPart = { type: "text"; text: string } | ToolResult;
+export interface ImagePart {
+  type: "image";
+  id: string;
+  mediaType: ImageType;
+  /** Base64. Filled in only for sending; the history on disk does not hold it. */
+  data?: string;
+}
+
+export type UserPart = { type: "text"; text: string } | ImagePart | ToolResult;
 
 export type Message =
   | { role: "user"; parts: UserPart[] }

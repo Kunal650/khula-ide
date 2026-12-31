@@ -1,9 +1,11 @@
 /** The conversation: messages, tool steps and notices, updated one item at a time. */
-import type { TranscriptItem } from "../../shared/protocol.ts";
+import type { SentImage, TranscriptItem } from "../../shared/protocol.ts";
 import { fill, h, perFrame } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
+import { dataUrl } from "../lib/images.ts";
 import { renderMarkdown } from "../lib/markdown.ts";
 import { label } from "../lib/visible.ts";
+import { rpc } from "../lib/rpc.ts";
 import { store, transcript } from "../state.ts";
 import { openFile } from "./editor.ts";
 
@@ -63,13 +65,26 @@ function toolElement(item: ToolItem, previous?: HTMLElement): HTMLElement {
 function elementFor(item: TranscriptItem, previous?: HTMLElement): HTMLElement {
   switch (item.type) {
     case "user":
-      return h("article", { class: "message message-user", "aria-label": "You" }, h("div", null, label(item.text),
+      return h("article", { class: "message message-user", "aria-label": "You" }, h("div", null, item.images ? h("span", { class: "sent-images" }, item.images.map(picture)) : null, label(item.text),
         item.waiting ? h("small", { class: "message-waiting" }, "The agent reads this before its next step") : null));
     case "assistant": return messageElement(item);
     case "tool": return toolElement(item, previous);
     case "notice":
       return h("p", { class: `notice notice-${item.level}` }, item.level === "error" ? icon("warn", 14) : null, h("span", null, label(item.text)));
   }
+}
+
+/** Asked for once; the transcript is drawn again often. */
+const pictures = new Map<string, Promise<string | null>>();
+function picture({ id: image }: SentImage, index: number): HTMLElement {
+  const element = h("img", { alt: `Image ${index + 1}` });
+  const id = store.state.session?.id;
+  if (!pictures.has(image) && id) pictures.set(image, rpc.call("session.image", { id, image }).then(dataUrl, () => null));
+  void pictures.get(image)?.then((url) => {
+    if (url) element.src = url;
+    else { pictures.delete(image); element.replaceWith(h("small", null, "An image that is gone")); }
+  });
+  return element;
 }
 
 function place(item: TranscriptItem): void {

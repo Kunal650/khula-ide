@@ -4,6 +4,8 @@ import { debounce, fill, h, rovingKeys } from "../lib/dom.ts";
 import { errorText, rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { projectSwitched } from "../state.ts";
+import { attempt } from "../parts/toast.ts";
+import { replaceInFiles } from "./changes.ts";
 import { openFile } from "./editor.ts";
 
 const input = h("input", {
@@ -23,6 +25,8 @@ const toggle = (text: string, name: string): HTMLButtonElement => {
 const isOn = (button: HTMLButtonElement): boolean => button.getAttribute("aria-pressed") === "true";
 const caseButton = toggle("Aa", "Match case");
 const regexButton = toggle(".*", "Regular expression");
+const replacement = h("input", { type: "text", placeholder: "Replace with", autocomplete: "off", spellcheck: "false", "aria-label": "Replace with" });
+const replaceButton = h("button", { type: "submit", class: "button button-small", disabled: true }, "Replace\u2026");
 const summary = h("p", { class: "panel-note", role: "status" });
 const results = h("div", { class: "results" });
 
@@ -36,6 +40,7 @@ function idle(): void {
 async function search(): Promise<void> {
   const mine = ++turn;
   const query = input.value;
+  replaceButton.disabled = !query;
   if (!query) return idle();
   summary.textContent = "Searching\u2026";
   try {
@@ -46,6 +51,15 @@ async function search(): Promise<void> {
     fill(results);
     summary.textContent = errorText(error);
   }
+}
+
+async function replace(): Promise<void> {
+  if (!input.value) return;
+  replaceButton.disabled = true;
+  await attempt(() => replaceInFiles({
+    query: input.value, regex: isOn(regexButton), caseSensitive: isOn(caseButton), replacement: replacement.value,
+  }, () => void search()));
+  replaceButton.disabled = !input.value;
 }
 
 function show(matches: SearchMatch[], truncated: boolean, query: string): void {
@@ -92,12 +106,13 @@ export function focusSearch(): void {
 export function searchPanel(): HTMLElement {
   const soon = debounce(250, () => void search());
   input.addEventListener("input", soon);
-  projectSwitched.on(() => { turn++; input.value = ""; idle(); });
+  projectSwitched.on(() => { turn++; input.value = replacement.value = ""; replaceButton.disabled = true; idle(); });
   rovingKeys(results, ".result, summary", "vertical");
   idle();
   return h("div", { class: "panel" },
     h("header", { class: "panel-head" }, h("h2", { class: "panel-title" }, "Search")),
     h("form", { class: "search-form", role: "search", onsubmit: (event) => { event.preventDefault(); soon.cancel(); void search(); } },
       input, caseButton, regexButton),
+    h("form", { class: "search-form", onsubmit: (event) => { event.preventDefault(); void replace(); } }, replacement, replaceButton),
     summary, results);
 }

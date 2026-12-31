@@ -78,6 +78,14 @@ function flush(doc: Doc): void {
   rpc.call(method, { path: doc.path, content: doc.model.getValue() }).catch(() => {});
 }
 
+/** The core has the text on screen after this. False when no server looks after the file. */
+export function sendNow(path: string): boolean {
+  const doc = docs.get(path);
+  if (!doc || !isServed(doc.server)) return false;
+  flush(doc);
+  return doc.sent !== null;
+}
+
 type Question = Extract<Method, "lsp.completion" | "lsp.hover" | "lsp.definition" | "lsp.references" | "lsp.signature">;
 
 /** Asks about a place in an open file. Undefined when there is no server for it, or no answer. */

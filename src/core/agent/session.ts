@@ -5,14 +5,15 @@ import path from "node:path";
 import type { AgentDeps, McpTool, Workspace } from "../interfaces.ts";
 import {
   CoreError,
-  type ActivityEntry, type AgentMode, type CheckpointFile, type PermissionReply, type PermissionRequest, type ProjectInfo,
-  type SessionState, type TranscriptItem,
+  type ActivityEntry, type AgentMode, type CheckpointFile, type NewImage, type PermissionReply, type PermissionRequest, type ProjectInfo,
+  type SentImage, type SessionState, type TranscriptItem,
 } from "../../shared/protocol.ts";
 import { publicUrl, redact } from "../providers/errors.ts";
 import {
   ProviderError,
   type Message, type ModelResponse, type ProviderFactory, type ToolCall, type ToolResult, type ToolSpec, type UserPart,
 } from "../providers/types.ts";
+import { dropImages, hasImages, keepImages, partsOf, readImage, withImages } from "./images.ts";
 import { checkNow } from "./check.ts";
 import { type ActionHost, type Outcome, type Question, editFile, executeCommand, readForModel, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
@@ -98,10 +99,28 @@ export class AgentSession {
 
   // ------------------------------------------------------------- requests
 
-  async send(text: string): Promise<void> {
-    if (typeof text !== "string" || !text.trim()) throw new CoreError("bad-request", "The message is empty.");
+  async send(text: string, newImages: NewImage[] = []): Promise<void> {
+    if (typeof text !== "string" || (!text.trim() && newImages.length === 0)) throw new CoreError("bad-request", "The message is empty.");
+    this.#project();
+    const images = await keepImages(this.dir, newImages);
+    try {
+      await this.#sendWith(text, images);
+    } catch (error) {
+      await dropImages(this.dir, images);
+      throw error;
+    }
+  }
+
+  /** An image of this session's transcript. */
+  image(id: string): Promise<NewImage> {
+    const found = this.data.transcript.flatMap((item) => (item.type === "user" ? item.images ?? [] : [])).find((image) => image.id === id);
+    if (!found) throw new CoreError("not-found", "There is no such image in this session.");
+    return readImage(this.dir, found);
+  }
+
+  async #sendWith(text: string, images: SentImage[]): Promise<void> {
     if (this.#closing) await this.#run;
-    if (this.#controller && !this.#closing) return this.#sendWhileRunning(text);
+    if (this.#controller && !this.#closing) return this.#sendWhileRunning(text, images);
     this.#assertIdle();
     this.#project();
     const controller = new AbortController();
@@ -110,13 +129,16 @@ export class AgentSession {
     data.offersPlan = this.#mode() === "plan";
     data.lastRequest = "";
     data.updatedAt = new Date().toISOString();
-    if (!data.transcript.some((item) => item.type === "user")) data.title = titleFrom(text);
+    if (!data.transcript.some((item) => item.type === "user")) data.title = titleFrom(text) || "Image";
     this.#system = null;
     // Notes first: they are about what came before.
     const parts = [...this.#takeNotes(), ...this.#takeWaiting()];
+    // A new image is worth a new try: the last one may have been the problem.
+    if (images.length > 0) data.noImagesAt = "";
     data.lastRequest = joined(data.lastRequest, text);
-    data.history.push({ role: "user", parts: [...parts, { type: "text", text }] });
-    const item = this.#addItem({ type: "user", text });
+    data.history.push({ role: "user", parts: [...parts, ...partsOf(images), ...(text.trim() ? [{ type: "text" as const, text }] : [])] });
+    this.#noteImages(images);
+    const item = this.#addItem({ type: "user", text, ...(images.length > 0 && { images }) });
     data.turn = item.id;
     try {
       await this.save();
@@ -132,9 +154,9 @@ export class AgentSession {
   }
 
   /** The agent reads it with the results of the tools it is using now, or right after its answer. */
-  async #sendWhileRunning(text: string): Promise<void> {
+  async #sendWhileRunning(text: string, images: SentImage[]): Promise<void> {
     this.#project();
-    const item = this.#addItem({ type: "user", text, waiting: true });
+    const item = this.#addItem({ type: "user", text, waiting: true, ...(images.length > 0 && { images }) });
     try {
       await this.save();
     } catch (error) {
@@ -336,6 +358,7 @@ export class AgentSession {
     let shortenFor: "limit" | "overflow" | null = null;
     let overflowed = false;
     let droppedRaw = false;
+    let triedWithoutImages = false;
 
     for (let calls = 0; calls < this.#maxModelCalls; calls++) {
       signal.throwIfAborted();
@@ -349,18 +372,35 @@ export class AgentSession {
         }
         response = await this.#answer(signal, screen);
       } catch (error) {
-        if (signal.aborted || !(error instanceof ProviderError)) throw error;
+        // An attempt that did not get to an answer says nothing about images.
+        const giveUp = (): never => {
+          if (triedWithoutImages) data.noImagesAt = "";
+          throw error;
+        };
+        if (signal.aborted || !(error instanceof ProviderError)) return giveUp();
+        if (!triedWithoutImages && data.noImagesAt !== data.endpoint && hasImages(data.history)
+          && (/image|vision|multi-?modal/i.test(error.message) || (error.kind === "bad-request" && (droppedRaw || !data.history.some(hasRaw))))) {
+          // Not known yet to be the reason: only if the same request then works is it said.
+          triedWithoutImages = true;
+          data.noImagesAt = data.endpoint;
+          await this.#record("error", this.#redact(error.message), { kind: error.kind, retrying: true, withoutImages: true });
+          continue;
+        }
         const canRetry =
           (error.kind === "retry" && retries++ < MAX_RETRIES) ||
           (error.kind === "overflow" && !overflowed && (overflowed = true)) ||
           // The vendor may no longer accept its own earlier content. Leaving
           // all of it out is always valid.
           (error.kind === "bad-request" && !droppedRaw && data.history.some(hasRaw) && (droppedRaw = true));
-        if (!canRetry) throw error;
+        if (!canRetry) return giveUp();
         if (error.kind === "overflow") shortenFor = "overflow";
         if (error.kind === "bad-request") data.rawEpoch++;
         await this.#record("error", this.#redact(error.message), { kind: error.kind, retrying: true });
         continue;
+      }
+      if (triedWithoutImages) {
+        triedWithoutImages = false;
+        this.#notice("info", `${this.#deps.getModel().model} did not accept the attached image, so the agent works without it. A model that can see images gets it again.`);
       }
       screen.item = null;
       retries = 0;
@@ -447,13 +487,14 @@ export class AgentSession {
     const provider = this.#providerFactory(config, this.#deps.secrets.get(config));
     const system = await this.#systemText();
     const rawKey = hash([config.provider, config.model, provider.endpoint, system, tools, data.rawEpoch]);
-    const messages = withValidRaw(history, rawKey);
 
     const baseUrl = publicUrl(provider.endpoint);
     const endpoint = `${config.provider} ${config.model} ${baseUrl}`;
     // The whole conversation goes to a server that has not seen it.
     if (data.endpoint !== endpoint) data.newFiles.push(...data.filesInHistory);
     data.endpoint = endpoint;
+    const kept = withValidRaw(history, rawKey);
+    const messages = await withImages(this.dir, kept, data.noImagesAt !== endpoint);
     const files = [...new Set(data.newFiles)];
     const commandOutputs = data.newCommands;
     data.filesInHistory = [...new Set([...data.filesInHistory, ...files])];
@@ -492,7 +533,7 @@ export class AgentSession {
       : total.estimatedCostUsd + response.costUsd;
     data.lastInputTokens = usage
       ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
-      : Math.ceil((system.length + JSON.stringify(messages).length) / 4);
+      : Math.ceil((system.length + JSON.stringify(kept).length) / 4);
     await this.#record("model-response", `${config.model} answered in ${duration(seconds)} (${response.stopReason})`, {
       usage, seconds: Math.round(seconds * 10) / 10, costUsd: response.costUsd, stopReason: response.stopReason, toolCalls: response.toolCalls.map((c) => c.name),
       ...(response.servedBy ? { servedBy: response.servedBy } : {}),
@@ -782,8 +823,14 @@ export class AgentSession {
       delete item.waiting;
       this.#emitItem(item);
       data.lastRequest = joined(data.lastRequest, item.text);
-      return [{ type: "text", text: note("The person sent this while you were working:") }, { type: "text", text: item.text }];
+      this.#noteImages(item.images ?? []);
+      return [{ type: "text", text: note("The person sent this while you were working:") }, ...partsOf(item.images), ...(item.text.trim() ? [{ type: "text" as const, text: item.text }] : [])];
     });
+  }
+
+  /** For the activity log, which lists what goes to the model server. */
+  #noteImages(images: readonly SentImage[]): void {
+    this.data.newFiles.push(...images.map(({ id, type }) => `(attached ${type.slice(6)} image ${id.slice(0, 8)})`));
   }
 
   #addItem<T extends TranscriptItem extends infer I ? (I extends unknown ? Omit<I, "id" | "at"> : never) : never>(
@@ -917,7 +964,7 @@ function digest(history: Message[], maxChars: number): string {
       ];
     }
     return message.parts.map((part) =>
-      part.type === "text" ? `Person: ${clip(part.text, 6000)}` : `Tool result: ${clip(part.output, 800)}`);
+      part.type === "text" ? `Person: ${clip(part.text, 6000)}` : part.type === "image" ? "Person: [an image]" : `Tool result: ${clip(part.output, 800)}`);
   });
   const text = lines.join("\n");
   if (text.length <= maxChars) return text;

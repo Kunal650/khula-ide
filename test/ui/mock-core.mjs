@@ -90,6 +90,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   ];
   const sessions = new Map();
   const replies = new Map();
+  const images = new Map();
   const terminals = new Set();
   let terminalId = 0;
 
@@ -128,6 +129,12 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     [...line.matchAll(new RegExp(`\\b${word}\\b`, "g"))].map(({ index }) => ({
       path, range: { start: { line: i + 1, column: index + 1 }, end: { line: i + 1, column: index + 1 + word.length } },
     }))));
+  const plan = (word, newText) => Object.entries(Object.groupBy(placesOf(word), (place) => place.path)).map(([path, places]) => ({
+    path, version: hash(files.get(path)), edits: places.map(({ range }) => {
+      const line = files.get(path).split("\n")[range.start.line - 1];
+      return { range, newText, oldText: word, lead: line.slice(0, range.start.column - 1), tail: line.slice(range.end.column - 1) };
+    }),
+  }));
   const wordAt = (path, { line, column }) => {
     const text = (documents.get(path) ?? fail("bad-request", "Not open.")).split("\n")[line - 1];
     return /[\w$]*$/.exec(text.slice(0, column - 1))[0] + /^[\w$]*/.exec(text.slice(column - 1))[0];
@@ -198,10 +205,10 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   };
   const bill = (s) => { s.usage = { ...s.usage, inputTokens: 4120, outputTokens: 380, cacheReadTokens: 9800, estimatedCostUsd: 0.0312 }; };
 
-  async function turn(s, text) {
+  async function turn(s, text, extra = {}) {
     s.running = true;
     if (s.transcript.length === 0) s.title = text.slice(0, 40);
-    put(s, { type: "user", id: randomUUID(), text, at: now() });
+    put(s, { type: "user", id: randomUUID(), text, ...extra, at: now() });
     log(s, "model-request", "Sent 2 messages to claude-opus-5-6", { model: "claude-opus-5-6", messages: [{ role: "user", content: text }] });
     sendStatus(s);
     await sleep(60);
@@ -331,6 +338,23 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       }));
       return { matches, truncated: false };
     },
+    "search.replace": ({ query, replacement }) => ({ truncated: false, skipped: [], files: plan(query, replacement) }),
+    "edits.apply": ({ files: changes }) => {
+      for (const { path, version, edits } of changes) {
+        if (hash(files.get(path)) !== version) fail("conflict", `${path} was changed since the preview.`);
+        const lines = files.get(path).split("\n");
+        for (const { range: { start, end }, newText } of [...edits].reverse()) {
+          lines[start.line - 1] = lines[start.line - 1].slice(0, start.column - 1) + newText + lines[start.line - 1].slice(end.column - 1);
+        }
+        writeOnDisk(path, lines.join("\n"));
+      }
+      return { changed: changes.map((file) => file.path), failed: [] };
+    },
+    "lsp.rename": ({ path, position, newName }) => {
+      if (newName === "class") fail("bad-request", "This cannot be a name.");
+      return { files: plan(wordAt(path, position), newName) };
+    },
+    "lsp.format": ({ path, content: text }) => (path.endsWith(".ts") ? { by: "Prettier", content: text.replaceAll(/ {2,}=/g, " =") } : null),
     "search.files": ({ query }) => [...files.keys()].filter((path) => path.toLowerCase().includes(query.toLowerCase())),
     "git.status": () => { needTrust(); return status(); },
     "git.diff": ({ path }) => ({ before: (files.get(path) ?? "").replace("1.15", "1.14").replace("let sum = 0", "let sum = 1"), after: files.get(path) ?? "" }),
@@ -443,15 +467,18 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     "session.open": ({ id }) => state(session(id)),
     "session.delete": ({ id }) => { sessions.delete(id); return null; },
     "session.setMode": ({ id, mode }) => { session(id).mode = mode; sendStatus(session(id)); return null; },
-    "session.send": ({ id, text }) => {
+    "session.image": ({ image }) => images.get(image) ?? fail("not-found", "This image is gone."),
+    "session.send": ({ id, text, images: added = [] }) => {
       const s = session(id);
+      const sent = added.map((image) => { const key = randomUUID(); images.set(key, image); return { id: key, type: image.type }; });
+      const extra = sent.length ? { images: sent } : {};
       if (s.running) {
-        const item = { type: "user", id: randomUUID(), text, at: now(), waiting: true };
+        const item = { type: "user", id: randomUUID(), text, ...extra, at: now(), waiting: true };
         put(s, item);
         setTimeout(() => put(s, { ...item, waiting: undefined }), 700);
         return null;
       }
-      void turn(s, text);
+      void turn(s, text, extra);
       return null;
     },
     "session.stop": ({ id }) => {

@@ -401,6 +401,125 @@ await flow("git: discard, pull, new branch, push", { mock: opened }, async (page
   await shoot(page, "git-remote");
 });
 
+await flow("rename a symbol and replace text, after a preview", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await page.keyboard.press("Control+p");
+  await page.keyboard.type("price.ts:4:18");
+  await page.getByRole("option", { name: /price\.ts/ }).first().waitFor();
+  await page.keyboard.press("Enter");
+  await page.getByText("Line 4, column 18").waitFor();
+  await page.locator(".code-host:visible .monaco-editor.focused").waitFor();
+  await page.keyboard.press("F2");
+  const name = page.getByLabel("New name");
+  await until(async () => await name.inputValue() === "total", "the word at the cursor is offered");
+  await name.fill("class");
+  await page.keyboard.press("Enter");
+  await page.locator(".outcome.failed").getByText("This cannot be a name.").waitFor();
+  await name.fill("sumOf");
+  await page.keyboard.press("Enter");
+  const go = page.getByRole("button", { name: /^Rename \d+ places in 2 files$/ });
+  await go.waitFor();
+  await shoot(page, "rename");
+  assert.equal(mock.lastCall("edits.apply"), undefined, "nothing is written before the yes");
+  await go.click();
+  await until(() => mock.files.get("test/price.test.ts").includes("{ sumOf }"), "other files are changed");
+  await until(async () => (await editorText(page)).includes("function sumOf("), "the open file shows it");
+
+  await page.keyboard.press("Control+Shift+f");
+  await page.getByLabel("Search in files").fill("price");
+  await page.getByLabel("Replace with").fill("cost");
+  // An open file with edits is saved first, after a yes.
+  await page.locator(".code-host:visible .view-lines").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("// mine");
+  await button(page, "Replace\u2026").click();
+  await button(page, "Save the file").click();
+  await page.getByLabel("All of src/price.ts").waitFor();
+  await page.getByLabel("All of test/price.test.ts").uncheck();
+  await page.getByLabel(/^Line \d+: price becomes cost$/).first().uncheck();
+  await shoot(page, "replace");
+  await page.getByRole("button", { name: /^Replace \d+ places? in 1 file$/ }).click();
+  await until(() => mock.files.get("src/price.ts").includes("cost"), "chosen places are replaced");
+  assert.ok(mock.files.get("src/price.ts").includes("price"), "one was left out");
+  assert.ok(mock.files.get("src/price.ts").includes("// mine"));
+  assert.ok(!mock.files.get("test/price.test.ts").includes("cost"));
+});
+
+await flow("images go with a message, and a notification tells of a question", { mock: opened, init: () => {
+  window.notified = [];
+  window.khulaDesktop = { notify: async (occasion) => { window.notified.push(occasion); } };
+} }, async (page, mock) => {
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+  const picker = page.locator(".composer input[type=file]");
+  await picker.setInputFiles([1, 2].map((n) => ({ name: `${n}.png`, mimeType: "image/png", buffer: png })));
+  await page.getByAltText("Attached image 2").waitFor();
+  await button(page, "Remove image 1").click();
+  assert.equal(await page.locator(".attached img").count(), 1);
+  await picker.setInputFiles([{ name: "broken.png", mimeType: "image/png", buffer: Buffer.from("no image") }]);
+  await page.getByText("broken.png is not an image that can be shown.").first().waitFor();
+  await page.getByLabel("Message to the agent").evaluate((input) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 3000, height: 1200 });
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#3a7";
+    context.fillRect(0, 0, 3000, 1200);
+    return new Promise((resolve) => canvas.toBlob((blob) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([blob], "shot.png", { type: "image/png" }));
+      input.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      resolve();
+    }));
+  });
+  await page.getByAltText("Attached image 2").waitFor();
+  await shoot(page, "images-attached");
+  await page.evaluate(() => { document.hasFocus = () => false; });
+  await send(page, "Fix what this shows");
+  await page.getByRole("log").getByAltText("Image 2").waitFor();
+  await until(() => page.getByRole("log").getByAltText("Image 2").evaluate((image) => image.naturalWidth === 1568), "the large image was made smaller and is shown");
+  assert.equal(mock.lastCall("session.send").images.length, 2);
+  assert.equal(await page.locator(".attached img").count(), 0);
+  await until(() => page.evaluate(() => window.notified.includes("approval")), "a notification for the question");
+  await shoot(page, "images-sent");
+});
+
+await flow("editor settings apply at once, save by itself and format", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).click();
+  await page.getByRole("treeitem", { name: "tax.ts" }).click();
+  await page.locator(".code-host:visible .view-line").first().waitFor();
+  const size = () => page.locator(".code-host:visible .view-lines").first().evaluate((node) => getComputedStyle(node).fontSize);
+  assert.equal(await size(), "13px");
+  const settings = async (change) => {
+    await button(page, "Settings").first().click();
+    await change();
+    await page.keyboard.press("Escape");
+    await page.locator("dialog.settings").waitFor({ state: "detached" });
+  };
+  await settings(async () => {
+    await page.getByLabel("Font size").fill("18");
+    await page.getByLabel("Font size").press("Tab");
+    await page.getByLabel("Tab width").fill("99");
+    await page.getByLabel("Tab width").press("Tab");
+    assert.equal(await page.getByLabel("Tab width").inputValue(), "12", "kept within its limits");
+    await page.getByLabel("Format when I save").check();
+    await page.getByLabel("Font size").scrollIntoViewIfNeeded();
+    await shoot(page, "settings-editor");
+  });
+  assert.equal(await size(), "18px");
+  await page.locator(".code-host:visible .view-lines").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("const a    = 1;");
+  await page.keyboard.press("Control+s");
+  await until(() => mock.files.get("src/tax.ts").endsWith("const a = 1;"), "formatted and saved");
+  await settings(() => page.getByLabel("Save by itself").check());
+  await page.locator(".code-host:visible .view-lines").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" // b    = 2");
+  await until(() => mock.files.get("src/tax.ts").endsWith("// b    = 2"), "saved by itself, and not formatted");
+  await until(() => mock.lastCall("window.save")?.key === "preferences", "kept in the core");
+  await page.reload();
+  await page.locator(".code-host:visible .view-line").first().waitFor();
+  assert.equal(await size(), "18px");
+});
+
 await flow("terminal", { mock: opened }, async (page, mock) => {
   await page.getByRole("treeitem", { name: "src" }).waitFor();
   await page.keyboard.press("Control+`");

@@ -2,6 +2,8 @@ import { CoreError, type Method, type Methods, type ProjectInfo, type Settings }
 import { childEnv } from "./child-env.ts";
 import type { Client, ClientHub } from "./clients.ts";
 import type { AgentDeps, AgentService } from "./interfaces.ts";
+import { applyToFiles, planFiles } from "./workspace/edits.ts";
+import { formatWithProject } from "./workspace/format.ts";
 import { LanguageService } from "./lsp/index.ts";
 import { McpService } from "./mcp/index.ts";
 import { Project } from "./project.ts";
@@ -198,6 +200,13 @@ export class Core {
     },
 
     "search.text": (query) => this.#open().files.searchText(query),
+    "search.replace": async ({ replacement, ...query }) => {
+      const { files } = this.#open();
+      const { edits, truncated } = await files.searchReplace(query, replacement);
+      const planned = Map.groupBy(edits, (edit) => edit.path);
+      return { truncated, ...await planFiles(files, planned) };
+    },
+    "edits.apply": ({ files }) => applyToFiles(this.#open().files, files),
     "search.files": ({ query }) => this.#open().files.searchFiles(query),
 
     "git.status": () => {
@@ -251,6 +260,23 @@ export class Core {
     "lsp.definition": ({ path, position }) => this.#languages().definition(path, position),
     "lsp.references": ({ path, position }) => this.#languages().references(path, position),
     "lsp.signature": ({ path, position }, client) => this.#languages().signature(client, path, position),
+    "lsp.rename": async ({ path, position, newName }) => {
+      const service = this.#languages();
+      const project = this.#open();
+      const planned = await service.rename(path, position, newName);
+      const { files, skipped } = await planFiles(project.files, planned, (file, content) => (service.textOf(file) ?? content) === content);
+      // Half a rename would break the program.
+      if (skipped.length > 0) {
+        throw new CoreError("conflict", `${skipped[0]} has changes that are not saved, or cannot be edited, so nothing was renamed.`);
+      }
+      return { files };
+    },
+    "lsp.format": async ({ path, content, tabSize, insertSpaces }, client) => {
+      const project = this.#trusted();
+      const file = project.files.guard.normalise(path);
+      return await formatWithProject(project.root, file, content, childEnv)
+        ?? this.#languages().format(client, file, content, { tabSize, insertSpaces });
+    },
     "lsp.status": () => {
       this.#open();
       return this.#language!.status();

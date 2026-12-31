@@ -1,6 +1,6 @@
 import { statSync } from "node:fs";
 import path from "node:path";
-import { app, type BrowserWindow, dialog, ipcMain } from "electron";
+import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Notification } from "electron";
 import { defaultDataDir } from "../core/state.ts";
 import { APP_NAME } from "../shared/protocol.ts";
 import { CoreProcess } from "./core-process.ts";
@@ -9,6 +9,8 @@ import { setMenu } from "./menu.ts";
 import { createWindow } from "./window.ts";
 
 app.setName(APP_NAME);
+// The same as in package.json; Windows shows no notifications without it.
+app.setAppUserModelId("io.github.kunal650.khula");
 // Inside Khula's data folder, which the core keeps closed to projects.
 const userData = path.join(defaultDataDir(), "desktop");
 app.setPath("userData", userData);
@@ -74,12 +76,36 @@ function fail(error: unknown): void {
   app.exit(1);
 }
 
-ipcMain.handle("khula:pick-folder", async (event): Promise<string | null> => {
+/** The window, if the call comes from Khula's own page in it. */
+function ownWindow(event: IpcMainInvokeEvent): BrowserWindow {
   const frame = event.senderFrame;
   if (!window || event.sender !== window.webContents || frame !== window.webContents.mainFrame || frame.origin !== ownOrigin()) {
     throw new Error("Not allowed.");
   }
-  const result = await dialog.showOpenDialog(window, { title: "Open a project", properties: ["openDirectory", "createDirectory"] });
+  return window;
+}
+
+const OCCASIONS = { approval: "The agent needs your answer to go on.", finished: "The agent has finished." };
+/** Kept, as a notification that is collected as garbage no longer reacts to a click. */
+let notification: Notification | null = null;
+
+ipcMain.handle("khula:notify", (event, occasion: unknown): void => {
+  const target = ownWindow(event);
+  if (occasion !== "approval" && occasion !== "finished") throw new Error("Not allowed.");
+  if (target.isFocused() || !Notification.isSupported()) return;
+  notification?.close();
+  notification = new Notification({ title: APP_NAME, body: OCCASIONS[occasion] });
+  notification.on("click", () => {
+    if (window?.isMinimized()) window.restore();
+    window?.show();
+    window?.focus();
+  });
+  notification.show();
+  if (occasion === "approval") target.flashFrame(true);
+});
+
+ipcMain.handle("khula:pick-folder", async (event): Promise<string | null> => {
+  const result = await dialog.showOpenDialog(ownWindow(event), { title: "Open a project", properties: ["openDirectory", "createDirectory"] });
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 
@@ -88,6 +114,7 @@ async function start(): Promise<void> {
   setMenu(load);
   await core.start();
   window = createWindow(path.join(__dirname, "preload.cjs"), ownOrigin);
+  window.on("focus", () => window?.flashFrame(false));
   window.on("closed", () => { window = null; });
   load();
 }

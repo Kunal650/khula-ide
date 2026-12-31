@@ -25,10 +25,14 @@ other clients, such as a command line, can use the same agent later.
 3. An edit, command or MCP tool passes the checks in `agent/actions.ts`: deny rules, trust, mode,
    allow rules, and then you.
 4. Before a request first changes a file, the file is saved, so that this request can be undone alone.
-5. The result goes back to the model, with any message you sent meanwhile, until it has nothing left to do.
+5. After an edit, the language server checks the file; new type errors go to the model with the result (`agent/check.ts`).
+6. The result goes back to the model, with any message you sent meanwhile, until it has nothing left to do.
 
 The session is saved after every message. When it nears the context limit, the
 model summarises it and continues from the summary; the full transcript stays.
+
+Attached images are made smaller in the window and kept as files of the session (`agent/images.ts`). If a
+model server refuses them, the agent goes on without them and says so.
 
 ## Where things are stored
 

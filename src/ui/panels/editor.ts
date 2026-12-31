@@ -5,8 +5,9 @@ import { guards } from "../app.ts";
 import { fill, h, rovingKeys } from "../lib/dom.ts";
 import { icon, mark } from "../lib/icons.ts";
 import type { IconName } from "../lib/icons.ts";
-import { follow } from "../lib/language.ts";
+import { follow, sendNow } from "../lib/language.ts";
 import { errorCode, errorText, rpc } from "../lib/rpc.ts";
+import { preferences, preferencesChanged } from "../lib/preferences.ts";
 import { load, save } from "../lib/storage.ts";
 import { label } from "../lib/visible.ts";
 import { keysFor, register, runCommand } from "../commands.ts";
@@ -32,6 +33,7 @@ interface FileTab {
   savedAlternative: number;
   dirty: boolean;
   saving: boolean;
+  autosave?: ReturnType<typeof setTimeout>;
   /** What is on disk now, when it no longer fits the edited text. null: deleted. */
   conflict?: { disk: FileContent | null };
 }
@@ -123,7 +125,7 @@ async function readTab(path: string): Promise<FileTab | undefined> {
 }
 
 function watchModel(tab: FileTab): void {
-  tab.model.onDidChangeContent(() => updateDirty(tab));
+  tab.model.onDidChangeContent(() => { updateDirty(tab); autosaveSoon(tab); });
   follow(tab.path, tab.model);
 }
 
@@ -196,11 +198,11 @@ async function activate(tab: Tab, focus = true): Promise<void> {
     tab.shown?.();
     if (focus) (tab.element.querySelector<HTMLElement>("[data-autofocus]") ?? tab.element).focus();
   } else {
-    const { monaco, editorOptions, diffOptions } = await loadLib();
+    const { monaco, editorOptions, diffOptions, personalOptions } = await loadLib();
     if (active !== tab) return;
     if (tab.kind === "file") {
       if (!codeEditor) {
-        codeEditor = monaco.editor.create(codeHost, { ...editorOptions, model: null });
+        codeEditor = monaco.editor.create(codeHost, { ...editorOptions, ...personalOptions(), model: null });
         codeEditor.onDidChangeCursorPosition(({ position }) =>
           store.set({ cursor: { line: position.lineNumber, column: position.column } }));
       }
@@ -211,7 +213,7 @@ async function activate(tab: Tab, focus = true): Promise<void> {
       store.set({ cursor: at && { line: at.lineNumber, column: at.column } });
       if (focus) codeEditor.focus();
     } else {
-      diffEditor ??= monaco.editor.createDiffEditor(diffHost, diffOptions);
+      diffEditor ??= monaco.editor.createDiffEditor(diffHost, { ...diffOptions, ...personalOptions() });
       diffEditor.setModel(tab.models);
       if (focus) diffEditor.getModifiedEditor().focus();
     }
@@ -257,7 +259,10 @@ function drop(tab: Tab): void {
 }
 
 function dispose(tab: Tab): void {
-  if (tab.kind === "file") tab.model.dispose();
+  if (tab.kind === "file") {
+    clearTimeout(tab.autosave);
+    tab.model.dispose();
+  }
   if (tab.kind !== "diff") return;
   // Monaco requires a diff editor to let go of its models before they are disposed.
   if (diffEditor?.getModel()?.original === tab.models.original) diffEditor.setModel(null);
@@ -283,7 +288,66 @@ export async function closeTab(tab: Tab | null = active): Promise<boolean> {
 // ------------------------------------------------------------------ saving
 
 export async function saveActive(): Promise<void> {
-  if (active?.kind === "file") await saveTab(active);
+  if (active?.kind !== "file") return;
+  const tab = active;
+  if (preferences().formatOnSave && !tab.saving && !tab.conflict) await format(tab, true);
+  await saveTab(tab);
+}
+
+const AUTOSAVE_MS = 1_000;
+function autosaveSoon(tab: FileTab): void {
+  clearTimeout(tab.autosave);
+  if (!preferences().autosave || !tab.dirty) return;
+  tab.autosave = setTimeout(() => {
+    if (!preferences().autosave || !tabs.includes(tab) || !tab.dirty || tab.conflict) return;
+    if (tab.saving || !rpc.ready) return autosaveSoon(tab);
+    void saveTab(tab);
+  }, AUTOSAVE_MS);
+}
+
+/** Saves what is not saved, after a yes. False when something stays unsaved. */
+export async function settleUnsaved(why: string): Promise<boolean> {
+  const unsaved = tabs.filter(isDirty);
+  if (!unsaved.length) return true;
+  const answer = await choose("Save your open files?", [h("p", null, why), h("ul", null, unsaved.map((tab) => h("li", null, label(tab.path))))],
+    [{ value: "no", label: "Cancel" }, { value: "save", label: unsaved.length === 1 ? "Save the file" : `Save ${unsaved.length} files`, style: "primary" }]);
+  if (answer !== "save") return false;
+  for (const tab of unsaved) if (!(await saveTab(tab))) return false;
+  return true;
+}
+
+/** With the project's formatter or the language server, or else with the editor's own. */
+async function format(tab: FileTab, quiet: boolean): Promise<void> {
+  const { model } = tab;
+  const version = model.getVersionId();
+  const before = model.getValue();
+  const { tabSize, insertSpaces } = model.getOptions();
+  try {
+    sendNow(tab.path);
+    const answer = store.state.project?.trusted
+      ? await rpc.call("lsp.format", { path: tab.path, content: before, tabSize, insertSpaces }) : null;
+    if (model.isDisposed()) return;
+    if (model.getVersionId() !== version) {
+      if (!quiet) toast("You typed on while the file was being formatted, so it was left as it is.", "error");
+    } else if (answer) {
+      if (answer.content !== before) replaceText(model, answer.content);
+      if (!quiet) toast(answer.content === before ? "The file is formatted already." : `Formatted by ${answer.by}.`);
+    } else if (active === tab) {
+      const action = codeEditor?.getAction("editor.action.formatDocument");
+      if (action?.isSupported()) await action.run();
+      else if (!quiet) toast("There is no formatter for this file. For Python, install Ruff or Black in the project\u2019s .venv.", "error");
+    }
+  } catch (error) {
+    toastError(error); // Saving goes on: the text matters more than its looks.
+  }
+}
+
+/** The word under the cursor of the open file. */
+export function symbolAtCursor(): { path: string; word: string; position: { line: number; column: number } } | null {
+  const at = codeEditor?.getPosition();
+  if (active?.kind !== "file" || !at) return null;
+  const word = active.model.getWordAtPosition(at)?.word;
+  return word ? { path: active.path, word, position: { line: at.lineNumber, column: at.column } } : null;
 }
 
 /** `true` when the text on screen is now the text on disk. */
@@ -574,6 +638,14 @@ export function editorPanel(): HTMLElement {
     { id: "next-problem", title: "Go to the next problem", keys: "F8", enabled, run: () => atCursor("editor.action.marker.nextInFiles") },
     { id: "previous-problem", title: "Go to the previous problem", keys: "Shift+F8", enabled, run: () => atCursor("editor.action.marker.prevInFiles") },
   );
+  register({ id: "format", title: "Format file", keys: "Shift+Alt+F", enabled, run: () => { if (active?.kind === "file") void format(active, false); } });
+  preferencesChanged.on(() => {
+    for (const tab of tabs) if (tab.kind === "file") autosaveSoon(tab);
+    if (codeEditor || diffEditor) void loadLib().then(({ personalOptions }) => {
+      codeEditor?.updateOptions(personalOptions());
+      diffEditor?.updateOptions(personalOptions());
+    });
+  });
   rovingKeys(strip, "[role=tab]", "horizontal");
   filesChanged.on(onFilesChanged);
   reconnected.on(() => onFilesChanged([""]));

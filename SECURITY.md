@@ -10,7 +10,7 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 - **Unasked changes.** Edits and commands wait for approval by default. Rules and
   trust are kept in your user folder, so a project cannot grant itself anything.
 - **Unfamiliar projects.** Until you trust a folder, commands, terminals, Git,
-  language servers, MCP servers and auto-edit are off. Git is included because a repository's own configuration can
+  language servers, formatters, MCP servers and auto-edit are off. Git is included because a repository's own configuration can
   run programs.
 - **Files outside the project.** The agent's file tools reject paths and links that
   leave the folder, and never write to `.git` or `.khula`.
@@ -44,7 +44,11 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 - **Files with secrets are known by their name.** The agent asks before it reads `.env`, private keys
   and similar files, but a password inside an ordinary file is not noticed, and a command you allow can
   read any file.
-- **Your model provider sees what is sent.** The activity log shows which files.
+- **A project's formatter is a program of that project.** In a trusted folder, formatting a file runs the
+  Prettier, Biome, Ruff or Black installed there.
+- **Images are sent as they are.** Khula cannot see a password in a screenshot. Drawing the image anew
+  removes hidden data such as the place a photo was taken, not what the picture shows.
+- **Your model provider sees what is sent.** The activity log shows which files, and how many images.
 
-Session history, including file contents the agent read, is stored unencrypted in
+Session history, including file contents the agent read and images you attached, is stored unencrypted in
 your user data folder. Delete a session in the agent panel to remove it.

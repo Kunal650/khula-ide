@@ -3,12 +3,13 @@ import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   type CompletionItem, CoreError, type Diagnostic, type LanguageServerId, type LanguageServerStatus,
-  type Location, type Position, type Range, type SignatureHelp,
+  type Location, type Position, type Range, type SignatureHelp, type TextEdit,
 } from "../../shared/protocol.ts";
 import type { Client } from "../clients.ts";
 import type { Emit, TypeCheck } from "../interfaces.ts";
+import { applyEdits } from "../workspace/edits.ts";
 import { completions, typedBefore } from "./completion.ts";
-import { isObj, toDiagnostics, toHover, toLocations, toSignatureHelp } from "./convert.ts";
+import { isObj, toDiagnostics, toHover, toLocations, toSignatureHelp, toTextEdits, toWorkspaceEdit } from "./convert.ts";
 import { languageOf } from "./languages.ts";
 import { LanguageServer, SERVER_LIMITS, type ServerLimits, type ServerOptions } from "./server.ts";
 import { Uris } from "./uris.ts";
@@ -244,6 +245,40 @@ export class LanguageService {
       await delay(CHECK_RETRY_MS, undefined, { signal: stop }).catch(() => {});
     }
     return null;
+  }
+
+  /** The edits by file that give a symbol another name. */
+  async rename(input: string, position: Position, newName: string): Promise<Map<string, TextEdit[]>> {
+    if (!/^#?[\p{ID_Start}$_][\p{ID_Continue}$\u200c\u200d]*$/u.test(newName)) throw new CoreError("bad-request", "This cannot be a name: use letters, digits and \"_\", and no digit first.");
+    await this.#changes;
+    const edits = await this.#ask(input, position, "textDocument/rename", { newName }, this.#timeouts.references,
+      (answer) => toWorkspaceEdit(answer, this.#uris), null);
+    if (!edits || edits.size === 0) throw new CoreError("failed", "This cannot be renamed here. Put the cursor on a name that the project itself defines.");
+    return edits;
+  }
+
+  /** The text of an open file, as the servers know it. */
+  textOf(file: string): string | undefined {
+    for (const side of this.#sides.values()) {
+      const doc = side.documents.get(file);
+      if (doc) return doc.text;
+    }
+    return undefined;
+  }
+
+  /** Null when the server of this file does not format, as Pyright. */
+  async format(client: Client, input: string, content: string, options: { tabSize: number; insertSpaces: boolean }): Promise<{ content: string; by: string } | null> {
+    const file = this.#options.normalise(input);
+    if (languageOf(file)?.server !== "typescript") return null;
+    this.change(client, file, content);
+    const found = this.#find(file);
+    if (!found || (found.side.server.ready && !found.doc.sent)) return null;
+    const answer = await found.side.server.request("textDocument/formatting",
+      { textDocument: { uri: this.#uris.toUri(file) }, options: { ...options, trimTrailingWhitespace: true } }, this.#timeouts.definition);
+    const edits = answer === null ? [] : toTextEdits(answer);
+    const result = edits && applyEdits(content, edits);
+    if (result === null) throw new CoreError("failed", "TypeScript support gave no usable answer.");
+    return { content: result, by: "TypeScript" };
   }
 
   /** Paths that changed on disk, from the watcher. "" means that anything may have. */

@@ -12,6 +12,7 @@ const paths = z.array(filePath).min(1).max(100_000);
 const document = z.string().max(10_000_000);
 const place = z.int().min(1).max(100_000_000);
 const position = z.object({ line: place, column: place });
+const range = z.object({ start: position, end: position });
 const pattern = z.string().trim().min(1).max(1000);
 
 export const rulesSchema: z.ZodType<PermissionRules> = z.object({
@@ -85,6 +86,12 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
     regex: z.boolean().optional(),
     caseSensitive: z.boolean().optional(),
   }),
+  "search.replace": z.object({ query: z.string().max(10_000), regex: z.boolean().optional(), caseSensitive: z.boolean().optional(), replacement: z.string().max(10_000) }),
+  "edits.apply": z.object({
+    files: z.array(z.object({
+      path: filePath, version: z.string().max(200), edits: z.array(z.object({ range, newText: text })).min(1).max(20_000),
+    })).min(1).max(20_000),
+  }),
   "search.files": z.object({ query: z.string().max(1000) }),
 
   "git.status": none,
@@ -128,6 +135,8 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "lsp.definition": z.object({ path: filePath, position }),
   "lsp.references": z.object({ path: filePath, position }),
   "lsp.signature": z.object({ path: filePath, position }),
+  "lsp.rename": z.object({ path: filePath, position, newName: z.string().min(1).max(500) }),
+  "lsp.format": z.object({ path: filePath, content: document, tabSize: z.int().min(1).max(16), insertSpaces: z.boolean() }),
   "lsp.status": none,
 
   "window.load": none,
@@ -149,7 +158,12 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "session.open": z.object({ id }),
   "session.delete": z.object({ id }),
   "session.setMode": z.object({ id, mode: z.enum(["ask", "plan", "auto-edit"]) }),
-  "session.send": z.object({ id, text }),
+  "session.send": z.object({
+    id, text,
+    // Six of the largest still fit into one message of the socket.
+    images: z.array(z.object({ type: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]), data: z.base64().max(5_000_000) })).max(6).optional(),
+  }),
+  "session.image": z.object({ id, image: id }),
   "session.stop": z.object({ id }),
   "session.reply": z.object({
     id,
