@@ -14,6 +14,8 @@ import { oneLine, resultText } from "./text.ts";
 export interface McpLimits {
   /** Until the tools are known. Long, because npx may have to download the server first. */
   connectMs: number;
+  /** How long a message to the agent waits for servers that are just starting. */
+  settleMs: number;
   /** For one call without a sign of progress, and in all. */
   callMs: number;
   callTotalMs: number;
@@ -24,7 +26,7 @@ export interface McpLimits {
   stableMs: number;
 }
 export const DEFAULT_LIMITS: McpLimits = {
-  connectMs: 90_000, callMs: 120_000, callTotalMs: 15 * 60_000, retryMs: 1_000, retries: 5, stableMs: 60_000,
+  connectMs: 90_000, settleMs: 10_000, callMs: 120_000, callTotalMs: 15 * 60_000, retryMs: 1_000, retries: 5, stableMs: 60_000,
 };
 
 const MAX_TOOLS = 200;
@@ -66,6 +68,9 @@ export class Connection {
   message: string | undefined;
   tools: McpTool[] = [];
   readonly #stopped = new AbortController();
+  readonly #tried = Promise.withResolvers<void>();
+  /** Whether the first attempt to connect is still going on. */
+  untried = true;
   #running: Promise<void> | null = null;
   #client: Client | null = null;
   #link: ServerLink | null = null;
@@ -74,6 +79,16 @@ export class Connection {
 
   constructor(options: ConnectionOptions) {
     this.options = options;
+  }
+
+  /** Resolves when the first attempt to connect has ended, well or badly. */
+  get tried(): Promise<void> {
+    return this.#tried.promise;
+  }
+
+  #endFirstTry(): void {
+    this.untried = false;
+    this.#tried.resolve();
   }
 
   start(): void {
@@ -91,6 +106,7 @@ export class Connection {
     for (let failures = 0; !signal.aborted;) {
       const problem = await this.#once(() => { failures = 0; });
       this.tools = [];
+      this.#endFirstTry();
       if (signal.aborted) return;
       if (!problem.retry || ++failures > limits.retries) return this.#set("failed", problem.message);
       const wait = Math.min(limits.retryMs * 2 ** (failures - 1), 60_000);
@@ -117,6 +133,7 @@ export class Connection {
         if (this.#ended !== lost.resolve || signal.aborted) return;
         stable = setTimeout(worked, this.options.limits.stableMs);
         this.state = "ready";
+        this.#endFirstTry();
         this.options.onChange();
       });
       ready.catch((error: unknown) => lost.resolve(this.#explain(error, link())));

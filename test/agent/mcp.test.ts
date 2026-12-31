@@ -166,6 +166,14 @@ describe("in a session", () => {
     return h;
   };
 
+  test("says which servers were not ready in time", async () => {
+    const h = await withTool();
+    h.mcp.late = ["slow"];
+    h.provider.steps.push({ text: "Hello" });
+    const state = await h.run("Hi");
+    expect(state.transcript.filter((i) => i.type === "notice").map((i) => i.text)).toEqual([expect.stringMatching(/^Still connecting to slow\./)]);
+  });
+
   test("every call asks, with everything that will be sent", async () => {
     const h = await withTool();
     h.provider.steps.push(calls(use({ q: "a\u200bb", deep: [1] })));

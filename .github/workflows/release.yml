@@ -34,6 +34,7 @@ jobs:
         shell: bash
         env:
           APP: ${{ matrix.app }}
+          KHULA_SHOTS: shots
         run: |
           export KHULA_APP="$PWD/$APP"
           if [ "$RUNNER_OS" = Linux ]; then
@@ -42,6 +43,12 @@ jobs:
           else
             node test/e2e/run.mjs desktop
           fi
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: screenshots-${{ github.job }}-${{ runner.os }}
+          path: shots
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:
           name: khula-${{ runner.os }}

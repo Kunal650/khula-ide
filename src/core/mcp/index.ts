@@ -164,6 +164,21 @@ export class McpService implements McpHub {
     return this.#active().flatMap((connection) => connection.tools);
   }
 
+  async settled(signal: AbortSignal): Promise<string[]> {
+    const stop = AbortSignal.any([signal, AbortSignal.timeout(this.#limits.settleMs)]);
+    const stopped = new Promise<void>((resolve) => {
+      if (stop.aborted) resolve();
+      stop.addEventListener("abort", () => resolve(), { once: true });
+    });
+    const untried = () => {
+      const root = this.#options.getRoot();
+      return root ? [...this.#connections.values()].filter((connection) => connection.options.root === root && connection.untried) : [];
+    };
+    // The queue first: a project that was just opened has its servers started there.
+    await Promise.race([this.#queue.then(() => Promise.all(untried().map((connection) => connection.tried))), stopped]);
+    return untried().map((connection) => connection.options.config.name);
+  }
+
   async call(server: string, tool: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean }> {
     if (!this.#options.getRoot()) throw new CoreError("untrusted", "MCP tools run only in a trusted project.");
     const connection = this.#active().find((candidate) => candidate.options.config.name === server);

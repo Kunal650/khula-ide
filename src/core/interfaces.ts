@@ -49,6 +49,11 @@ export interface AgentDeps {
 export interface McpHub {
   /** Tools of the servers that are ready now. Empty in untrusted projects. */
   tools(): McpTool[];
+  /**
+   * Waits a moment for servers that have not finished their first attempt to connect.
+   * Resolves to the names of those that still have not. Ends early when `signal` aborts.
+   */
+  settled(signal: AbortSignal): Promise<string[]>;
   /** Runs a tool that the person or a rule has allowed. The text is capped and untrusted. */
   call(server: string, tool: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean }>;
 }

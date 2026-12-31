@@ -12,7 +12,7 @@ import { mkdirSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron, chromium } from "playwright-core";
 import { BROKEN, FIXED, startModel } from "./model-server.mjs";
 
@@ -69,7 +69,9 @@ async function run(target) {
     JSON.stringify({ model: { provider: "openai-compatible", model: "scripted", baseUrl: model.baseUrl } }));
 
   await writeFile(path.join(data, "mcp.json"), JSON.stringify([
-    { name: "shop", enabled: true, secretNames: [], transport: "stdio", command: process.execPath, args: [path.join(root, "test/mcp/stdio-server.mjs")] },
+    { name: "shop", enabled: true, secretNames: [], transport: "stdio", command: process.execPath,
+      // Slow to start, as many real servers are: the first message has to wait for it.
+      args: ["-e", `setTimeout(() => import(${JSON.stringify(pathToFileURL(path.join(root, "test/mcp/stdio-server.mjs")).href)}), 2000)`] },
   ]));
 
   const env = { ...process.env, KHULA_DATA_DIR: data, XDG_CONFIG_HOME: path.join(dir, "config"), ANTHROPIC_API_KEY: SECRET };

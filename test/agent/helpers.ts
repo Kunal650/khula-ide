@@ -129,6 +129,8 @@ export interface Harness {
   /** Stands in for the MCP servers. `calls` is what they received. */
   mcp: {
     tools: McpTool[];
+    /** Servers that are still connecting when a message is sent. */
+    late: string[];
     calls: { server: string; tool: string; input: unknown }[];
     answer: (signal: AbortSignal) => Promise<{ text: string; isError: boolean }>;
   };
@@ -172,7 +174,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     project: { root, name: "project", trusted: options.trusted ?? true, instructionsFile: null, rules: { allow: [], deny: [] } },
     model: { provider: "openai-compatible", model: "fake-model", baseUrl: "http://fake.test/v1" },
     keys: {},
-    mcp: { tools: [], calls: [], answer: async () => ({ text: "server says hi", isError: false }) },
+    mcp: { tools: [], late: [], calls: [], answer: async () => ({ text: "server says hi", isError: false }) },
     provider,
     events: [],
   } as unknown as Harness;
@@ -186,6 +188,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     addAllowRule: async (pattern) => void h.project.rules.allow.push(pattern),
     mcp: {
       tools: () => (h.project.trusted ? h.mcp.tools : []),
+      settled: async () => h.mcp.late,
       call: (server, tool, input, signal) => {
         h.mcp.calls.push({ server, tool, input });
         return h.mcp.answer(signal);

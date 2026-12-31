@@ -4,6 +4,22 @@ import { expect, test } from "vitest";
 import { tempDir, waitFor } from "../workspace/helpers.ts";
 import { alive, local, service, TOKEN } from "./helpers.ts";
 
+test("waits for servers that are just starting, but not for long and not for broken ones", async () => {
+  const { signal } = new AbortController();
+  const s = await service({ limits: { settleMs: 8_000 } });
+  await s.mcp.save(local("files"));
+  await s.mcp.save(local("broken", "crash"));
+  expect(await s.mcp.settled(signal)).toEqual([]);
+  expect(s.mcp.tools().length).toBeGreaterThan(0);
+
+  const slow = await service({ limits: { settleMs: 200 } });
+  await slow.mcp.save(local("hangs", "hang"));
+  expect(await slow.mcp.settled(signal)).toEqual(["hangs"]);
+  expect(await slow.mcp.settled(AbortSignal.abort())).toEqual(["hangs"]);
+  slow.project.root = null;
+  expect(await slow.mcp.settled(signal)).toEqual([]);
+});
+
 test("lists all pages of tools and runs them in the project, without Khula's own variables", async () => {
   process.env.KHULA_SECRET_TEST = "x";
   const s = await service();

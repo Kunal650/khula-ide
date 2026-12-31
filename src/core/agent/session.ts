@@ -108,9 +108,6 @@ export class AgentSession {
       throw new CoreError("failed", `The session could not be saved: ${errorText(error)}`);
     }
     this.#emitItem(item);
-    const { left } = this.#mcp;
-    this.#mcp = offerMcpTools(this.#project().trusted ? this.#deps.mcp.tools() : []);
-    if (this.#mcp.left && this.#mcp.left !== left) this.#notice("info", this.#mcp.left);
     this.#emitStatus();
     this.#run = this.#turn(controller.signal);
   }
@@ -230,6 +227,7 @@ export class AgentSession {
   async #turn(signal: AbortSignal): Promise<void> {
     let ending: { level: "info" | "error"; text: string } | null = null;
     try {
+      await this.#offerMcp(signal);
       ending = await this.#loop(signal);
     } catch (error) {
       if (signal.aborted) {
@@ -255,6 +253,17 @@ export class AgentSession {
     await this.save().catch(() => {});
     this.#controller = null;
     this.#emitStatus();
+  }
+
+  /** The tools of this turn. A message sent right after start waits for the servers. */
+  async #offerMcp(signal: AbortSignal): Promise<void> {
+    const { mcp } = this.#deps;
+    const late = this.#project().trusted ? await mcp.settled(signal) : [];
+    signal.throwIfAborted();
+    const { left } = this.#mcp;
+    this.#mcp = offerMcpTools(this.#project().trusted ? mcp.tools() : []);
+    if (this.#mcp.left && this.#mcp.left !== left) this.#notice("info", this.#mcp.left);
+    if (late.length > 0) this.#notice("info", `Still connecting to ${late.join(", ")}. The agent does not have these MCP tools for this message.`);
   }
 
   /** Returns what to tell the person at the end, if anything. */
