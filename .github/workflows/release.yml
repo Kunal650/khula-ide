@@ -1,16 +1,25 @@
 # Builds the installers. A tag such as v0.2.0 also puts them in a draft release.
+# A system whose build failed, or for which GitHub had no machine, is left out;
+# running its job again adds it. Started by hand with the number of an earlier
+# run, this only adds the files that run has built to the release of its tag.
 name: Installers
 on:
   push:
     tags: ["v*"]
     branches: [release/**]
   workflow_dispatch:
+    inputs:
+      run:
+        description: Number of an earlier run, to add its files to a release
+      tag:
+        description: The tag of that release
   pull_request:
     paths: [package.json, package-lock.json, build/**, src/desktop/**, .github/workflows/release.yml]
 permissions:
   contents: read
 jobs:
   build:
+    if: ${{ !inputs.run }}
     strategy:
       fail-fast: false
       matrix:
@@ -60,20 +69,24 @@ jobs:
             release/Khula-*.deb
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: ${{ always() && (startsWith(github.ref, 'refs/tags/v') || inputs.run) }}
     needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/download-artifact@v8
         with:
           path: files
+          pattern: khula-*
           merge-multiple: true
+          run-id: ${{ inputs.run || github.run_id }}
+          github-token: ${{ github.token }}
       - name: Create a draft release, or add the files to one that exists
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           (cd files && sha256sum * > SHA256SUMS.txt)
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
