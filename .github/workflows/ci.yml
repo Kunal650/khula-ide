@@ -39,7 +39,8 @@ jobs:
       - run: npm ci
       - run: npm test
         timeout-minutes: 4
-      - run: npm run test:e2e
+      # Playwright cannot attach to Electron from source on Windows. "Installers" tests the packaged app there.
+      - run: npm run build && node test/e2e/run.mjs ${{ runner.os == 'Windows' && 'browser' || '' }}
         if: always()
         timeout-minutes: 4
         env:

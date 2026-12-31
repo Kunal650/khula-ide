@@ -142,6 +142,9 @@ class LocalServer implements ServerLink, Transport {
   async stop(): Promise<void> {
     this.#stopping = true;
     const child = this.#child;
+    // A flood would keep the core too busy to notice that the server has ended.
+    child?.stdout.destroy();
+    child?.stderr.destroy();
     if (child?.pid !== undefined && running.has(child.pid)) {
       const { pid } = child;
       child.stdin.end();
@@ -157,7 +160,7 @@ class LocalServer implements ServerLink, Transport {
 
   #read(chunk: Buffer): void {
     let from = 0;
-    while (!this.#closed) {
+    while (!this.#closed && !this.#stopping) {
       const end = chunk.indexOf(0x0a, from);
       const part = chunk.subarray(from, end < 0 ? undefined : end);
       this.#line.push(part);
