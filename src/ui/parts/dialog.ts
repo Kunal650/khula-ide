@@ -51,7 +51,6 @@ export function choose<T extends string>(
   title: string, text: Child[], choices: Choice<T>[],
 ): Promise<T | null> {
   return new Promise((resolve) => {
-    let picked: T | null = null;
     openDialog({
       title, alert: true, class: "dialog-small", body: text,
       footer: (close) => choices.map((choice) => h("button", {
@@ -59,9 +58,11 @@ export function choose<T extends string>(
         class: `button ${choice.style ? `button-${choice.style}` : ""}`,
         // The harmless way out is focused, so a stray Enter destroys nothing.
         "data-autofocus": choice.style !== "danger" && choice === choices.find((c) => c.style !== "danger"),
-        onclick: () => { picked = choice.value; close(); },
+        // Answer now: the close event comes later, and by then the person may
+        // already have sent a message that depends on the answer.
+        onclick: () => { close(); resolve(choice.value); },
       }, choice.label)),
-      onClose: () => resolve(picked),
+      onClose: () => resolve(null),
     });
   });
 }

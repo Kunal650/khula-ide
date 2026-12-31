@@ -117,6 +117,22 @@ await flow("a message right after trust waits until it is saved", { mock: { proj
   assert.ok(order.includes("trust saved") && order.indexOf("trust saved") < order.indexOf("session.create"), order.join(", "));
 });
 
+await flow("a message waits for trust even when the dialog is slow to close", {
+  mock: { project: ROOT, trustMs: 600 },
+  init: () => document.addEventListener("close", (event) => {
+    if (!event.isTrusted) return;
+    event.stopImmediatePropagation();
+    setTimeout(() => event.target.dispatchEvent(new Event("close")), 400);
+  }, true),
+}, async (page, mock) => {
+  await button(page, "Trust this folder").click();
+  await page.getByLabel("Message to the agent").fill("Hello");
+  await page.keyboard.press("Enter");
+  await until(() => mock.lastCall("session.send"), "the message is sent");
+  const order = mock.calls.map((call) => call.method);
+  assert.ok(order.includes("trust saved") && order.indexOf("trust saved") < order.indexOf("session.create"), order.join(", "));
+});
+
 await flow("native folder picker", { init: () => { window.khulaDesktop = { pickFolder: async () => "/work/picked" }; } }, async (page, mock) => {
   await button(page, "Choose a folder\u2026").click();
   await until(() => mock.lastCall("project.open")?.root === "/work/picked", "picked folder opens");
