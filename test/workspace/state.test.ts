@@ -1,0 +1,55 @@
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { expect, test } from "vitest";
+import { childEnv } from "../../src/core/child-env.ts";
+import { KeyRing } from "../../src/core/secrets.ts";
+import { DEFAULT_MODEL, StateStore } from "../../src/core/state.ts";
+import { tempDir } from "./helpers.ts";
+
+test("child processes do not get keys or Khula's variables", () => {
+  const env = childEnv({ PATH: "/bin", ANTHROPIC_API_KEY: "a", openai_api_key: "b", KHULA_PORT: "1", KHULA_DATA_DIR: "x", HOME: "/h" });
+  expect(env).toEqual({ PATH: "/bin", HOME: "/h" });
+});
+
+test("projects are untrusted until the user says otherwise", async () => {
+  const dir = path.join(tempDir(), "deep/data");
+  const store = await StateStore.open(dir);
+  expect(statSync(dir).mode & 0o777).toBe(0o700);
+  expect(store.model).toEqual(DEFAULT_MODEL);
+  expect(store.project("/p")).toEqual({ trusted: false, rules: { allow: [], deny: [] } });
+  await store.updateProject("/p", (record) => ({ ...record, trusted: true }));
+  expect(statSync(path.join(dir, "projects.json")).mode & 0o777).toBe(0o600);
+  const again = await StateStore.open(dir);
+  expect(again.project("/p").trusted).toBe(true);
+  expect(again.project("/p/sub").trusted).toBe(false);
+
+  // Two processes with the same data folder keep each other's changes.
+  await store.updateProject("/q", (record) => ({ ...record, trusted: true }));
+  await again.updateProject("/r", (record) => ({ ...record, trusted: true }));
+  expect(Object.keys(JSON.parse(readFileSync(path.join(dir, "projects.json"), "utf8")))).toEqual(["/p", "/q", "/r"]);
+});
+
+test("a damaged file is kept aside and grants nothing", async () => {
+  const dir = tempDir({ "projects.json": `{"/p":{"trusted":"yes"}}`, "settings.json": "{" });
+  const store = await StateStore.open(dir);
+  expect(store.project("/p").trusted).toBe(false);
+  expect(existsSync(path.join(dir, "projects.json.damaged"))).toBe(true);
+  writeFileSync(path.join(dir, "x"), "");
+  await store.setModel({ provider: "openai-compatible", model: "m", baseUrl: "http://localhost:11434/v1" });
+  expect((await StateStore.open(dir)).model.model).toBe("m");
+});
+
+test("an entered key wins over the environment, and removing it goes back", async () => {
+  const saved: unknown[] = [];
+  const keys = new KeyRing({ env: { ANTHROPIC_API_KEY: "from-environment" }, persist: async (...args) => saved.push(args) > 1 });
+  expect(keys.get("anthropic")).toBe("from-environment");
+  expect(keys.persisted).toBe(true);
+  await keys.set("anthropic", "entered-key");
+  expect(keys.persisted).toBe(false); // The app said that it could not store it.
+  expect(keys.get("anthropic")).toBe("entered-key");
+  expect(keys.redact("bad key entered-key, from-environment")).toBe("bad key [key removed], [key removed]");
+  await keys.set("anthropic", "");
+  expect(keys.get("anthropic")).toBe("from-environment");
+  expect(saved).toEqual([["anthropic", "entered-key"], ["anthropic", ""]]);
+  expect(new KeyRing().persisted).toBe(false);
+});

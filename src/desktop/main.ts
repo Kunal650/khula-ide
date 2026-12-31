@@ -1,0 +1,112 @@
+import { statSync } from "node:fs";
+import path from "node:path";
+import { app, type BrowserWindow, dialog, ipcMain } from "electron";
+import { defaultDataDir } from "../core/state.ts";
+import { APP_NAME } from "../shared/protocol.ts";
+import { CoreProcess } from "./core-process.ts";
+import { KeyFile } from "./keys.ts";
+import { setMenu } from "./menu.ts";
+import { createWindow } from "./window.ts";
+
+app.setName(APP_NAME);
+// Inside Khula's data folder, which the core keeps closed to projects.
+const userData = path.join(defaultDataDir(), "desktop");
+app.setPath("userData", userData);
+
+let window: BrowserWindow | null = null;
+let reloads = 0;
+let stopped = false;
+
+/** A folder given on the command line, as in: khula ~/my-project */
+function folderArgument(): string | null {
+  const args = process.argv.slice(1).filter((arg) => !arg.startsWith("-"));
+  // In development the first one is the path of the app itself.
+  for (const arg of app.isPackaged ? args : args.slice(1)) {
+    try {
+      const folder = path.resolve(arg);
+      if (statSync(folder).isDirectory()) return folder;
+    } catch {
+      // Not a folder.
+    }
+  }
+  return null;
+}
+
+const core = new CoreProcess({
+  // Both files are in dist: desktop/main.cjs and core/main.js.
+  entry: path.join(__dirname, "..", "core", "main.js"),
+  keys: new KeyFile(path.join(userData, "keys.json")),
+  folder: folderArgument(),
+  onCrash: () => void offerRestart(),
+});
+const ownOrigin = () => core.address?.origin ?? null;
+
+/** Loads the page from the start. The query makes the address a new one, so that it does. */
+function load(): void {
+  if (!window || !core.address) return;
+  const { origin, token } = core.address;
+  // Rejects when the user stays because of unsaved changes, which is fine.
+  window.loadURL(`${origin}/?load=${++reloads}#token=${token}`).catch(() => {});
+}
+
+async function offerRestart(): Promise<void> {
+  if (!window) return;
+  const { response } = await dialog.showMessageBox(window, {
+    type: "error",
+    message: `${APP_NAME}'s core process stopped unexpectedly.`,
+    detail: "Running commands and terminals have ended. Files that were saved are safe. Restart it to go on.",
+    buttons: ["Restart", "Quit"],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (response === 1) return app.quit();
+  try {
+    await core.start();
+    load();
+  } catch (error) {
+    fail(error);
+  }
+}
+
+function fail(error: unknown): void {
+  dialog.showErrorBox(`${APP_NAME} could not start`, error instanceof Error ? error.message : String(error));
+  app.exit(1);
+}
+
+ipcMain.handle("khula:pick-folder", async (event): Promise<string | null> => {
+  const frame = event.senderFrame;
+  if (!window || event.sender !== window.webContents || frame !== window.webContents.mainFrame || frame.origin !== ownOrigin()) {
+    throw new Error("Not allowed.");
+  }
+  const result = await dialog.showOpenDialog(window, { title: "Open a project", properties: ["openDirectory", "createDirectory"] });
+  return result.canceled ? null : result.filePaths[0] ?? null;
+});
+
+async function start(): Promise<void> {
+  await app.whenReady();
+  setMenu(load);
+  await core.start();
+  window = createWindow(path.join(__dirname, "preload.cjs"), ownOrigin);
+  window.on("closed", () => { window = null; });
+  load();
+}
+
+if (app.requestSingleInstanceLock()) {
+  app.on("second-instance", () => {
+    if (window?.isMinimized()) window.restore();
+    window?.focus();
+  });
+  app.on("window-all-closed", () => app.quit());
+  // After the windows have closed, so that they can still save or refuse.
+  app.on("will-quit", (event) => {
+    if (stopped) return;
+    event.preventDefault();
+    void core.stop().then(() => {
+      stopped = true;
+      app.quit();
+    });
+  });
+  start().catch(fail);
+} else {
+  app.quit();
+}

@@ -1,0 +1,38 @@
+# Security
+
+## Report a problem
+
+Please report vulnerabilities privately, through **Security > Report a
+vulnerability** on GitHub, not in a public issue. Include the steps to reproduce.
+
+## What Khula protects against
+
+- **Unasked changes.** Edits and commands wait for approval by default. Rules and
+  trust are kept in your user folder, so a project cannot grant itself anything.
+- **Unfamiliar projects.** Until you trust a folder, commands, terminals, Git and
+  auto-edit are off. Git is included because a repository's own configuration can
+  run programs.
+- **Files outside the project.** The agent's file tools reject paths and links that
+  leave the folder, and never write to `.git` or `.khula`.
+- **Hidden text.** Invisible and direction-changing characters are shown in
+  commands and diffs.
+- **Other websites.** The local server listens on 127.0.0.1 only, checks the Host
+  and Origin of requests, and needs a random token that changes at every start.
+- **Leaked keys.** Keys are not sent to the window, written to logs or sessions, or
+  passed to commands and terminals.
+
+## What it does not protect against
+
+- **An approved command can do anything you can.** There is no sandbox. It can read
+  or change files outside the project, and undo does not reverse it.
+- **Deny rules match text.** They catch many disguises, but a script or a variable can
+  still hide a command. Use them as a guard rail, not as a wall.
+- **Keys in environment variables.** On Linux, a command running as you can read the
+  environment Khula was started with. Entering the key in Settings avoids this.
+- **Prompt injection.** The agent is told to treat file contents and command output as
+  data, but a model can be fooled. Approval is the real protection, so read
+  what you approve, above all in projects you did not write.
+- **Your model provider sees what is sent.** The activity log shows which files.
+
+Session history, including file contents the agent read, is stored unencrypted in
+your user data folder. Delete a session in the agent panel to remove it.

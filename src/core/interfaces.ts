@@ -1,0 +1,55 @@
+/** Seams between the parts of the core. The agent sees only these. */
+import type {
+  EventName, Events, FileContent, FileEntry, ModelConfig, ProjectInfo, ProviderId, SearchMatch,
+} from "../shared/protocol.ts";
+
+export type Emit = <E extends EventName>(event: E, data: Events[E]) => void;
+
+/** File access confined to the project root. Every method rejects paths that
+ *  leave it, also through symlinks, with CoreError("outside-project"). */
+export interface Workspace {
+  readonly root: string;
+  list(path: string): Promise<FileEntry[]>;
+  read(path: string): Promise<FileContent>;
+  /** Creates parent folders. */
+  write(path: string, content: string, baseVersion?: string): Promise<FileContent>;
+  create(path: string, type: "file" | "dir"): Promise<FileEntry>;
+  rename(from: string, to: string): Promise<FileEntry>;
+  delete(path: string): Promise<void>;
+  exists(path: string): Promise<boolean>;
+  /** Normalises to the project-relative form with "/", or throws. */
+  resolve(path: string): Promise<{ relative: string; absolute: string }>;
+  searchText(q: { query: string; regex?: boolean; caseSensitive?: boolean; limit?: number }):
+    Promise<{ matches: SearchMatch[]; truncated: boolean }>;
+  /** Fuzzy match on path. An empty query returns the first files. */
+  searchFiles(query: string, limit?: number): Promise<string[]>;
+}
+
+export interface Secrets {
+  get(provider: ProviderId): string | undefined;
+}
+
+/** Implemented in src/core/agent/index.ts as `createAgentService(deps)`. */
+export interface AgentDeps {
+  /** Folder for this user's Khula data, outside any project. */
+  dataDir: string;
+  emit: Emit;
+  secrets: Secrets;
+  getModel(): ModelConfig;
+  getProject(): ProjectInfo | null;
+  getWorkspace(): Workspace | null;
+  /** Adds one command pattern to the user's allow rules for the open project. */
+  addAllowRule(pattern: string): Promise<void>;
+  /** Environment for child processes: provider keys and the core token removed. */
+  childEnv(): NodeJS.ProcessEnv;
+}
+
+type M = import("../shared/protocol.ts").Methods;
+type SessionMethod = Extract<keyof M, `session.${string}`>;
+/** One handler for each session.* method, plus shutdown. */
+export type AgentService = {
+  [K in SessionMethod]: (params: M[K][0]) => Promise<M[K][1]>;
+} & {
+  /** Stops running turns; called when the project changes and on exit. */
+  shutdown(): Promise<void>;
+};

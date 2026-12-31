@@ -1,0 +1,777 @@
+/** One conversation: its state, its permission requests and its turn loop. */
+import { createHash, randomUUID } from "node:crypto";
+import { readFile, rm } from "node:fs/promises";
+import path from "node:path";
+import type { AgentDeps, Workspace } from "../interfaces.ts";
+import {
+  CoreError,
+  type ActivityEntry, type AgentMode, type PermissionReply, type PermissionRequest, type ProjectInfo,
+  type SessionState, type TranscriptItem,
+} from "../../shared/protocol.ts";
+import { publicUrl, redact } from "../providers/errors.ts";
+import {
+  ProviderError,
+  type Message, type ModelResponse, type ProviderFactory, type ToolCall, type ToolResult, type ToolSpec, type UserPart,
+} from "../providers/types.ts";
+import { type ActionHost, type Outcome, type Question, editFile, executeCommand } from "./actions.ts";
+import { resolveForWrite } from "./edits.ts";
+import { continuation, modeNote, note, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
+import { ActivityLog, closeToolCalls, type SessionData, sessionDir, writeAtomic } from "./store.ts";
+import { parseTool, runReadTool, type ToolInput, toolSpecs, toolTitle } from "./tools.ts";
+
+const DEFAULT_CONTEXT_LIMIT = 150_000;
+const MAX_RETRIES = 2;
+const MAX_PAUSES = 5;
+/** Turns in a row whose tool calls were all unusable. */
+const MAX_BAD_TURNS = 4;
+const MAX_INSTRUCTIONS = 50_000;
+/** session.stop returns by then even if something hangs. */
+const STOP_WAIT_MS = 700;
+const PLAN_OK = "The person approved the plan. The mode is now \"ask\": carry the plan out; each edit and command still needs approval.";
+
+type ToolItem = Extract<TranscriptItem, { type: "tool" }>;
+type AssistantItem = Extract<TranscriptItem, { type: "assistant" }>;
+
+interface Pending {
+  request: PermissionRequest;
+  settle: (reply: PermissionReply) => void;
+}
+
+export interface SessionOptions {
+  deps: AgentDeps;
+  providerFactory: ProviderFactory;
+  maxModelCalls: number;
+  root: string;
+  data: SessionData;
+}
+
+export class AgentSession {
+  readonly data: SessionData;
+  readonly root: string;
+  readonly dir: string;
+  readonly log: ActivityLog;
+  readonly #deps: AgentDeps;
+  readonly #providerFactory: ProviderFactory;
+  readonly #maxModelCalls: number;
+  readonly #pending = new Map<string, Pending>();
+  #controller: AbortController | null = null;
+  #run: Promise<void> = Promise.resolve();
+  #undoing = false;
+  #deleted = false;
+  #saving: Promise<void> = Promise.resolve();
+  /** Rebuilt for each send, and when trust changes. */
+  #system: { trusted: boolean; text: string } | null = null;
+
+  constructor(options: SessionOptions) {
+    this.data = options.data;
+    this.root = options.root;
+    this.#deps = options.deps;
+    this.#providerFactory = options.providerFactory;
+    this.#maxModelCalls = options.maxModelCalls;
+    this.dir = sessionDir(options.deps.dataDir, options.root, options.data.id);
+    this.log = new ActivityLog(this.dir);
+  }
+
+  get running(): boolean {
+    return this.#controller !== null;
+  }
+
+  state(): SessionState {
+    return structuredClone({ id: this.data.id, transcript: this.data.transcript, ...this.#status() });
+  }
+
+  // ------------------------------------------------------------- requests
+
+  async send(text: string): Promise<void> {
+    if (typeof text !== "string" || !text.trim()) throw new CoreError("bad-request", "The message is empty.");
+    this.#assertIdle();
+    this.#project();
+    const controller = new AbortController();
+    this.#controller = controller;
+    const { data } = this;
+    data.offersPlan = this.#mode() === "plan";
+    data.lastRequest = text;
+    data.updatedAt = new Date().toISOString();
+    if (!data.transcript.some((item) => item.type === "user")) data.title = titleFrom(text);
+    this.#system = null;
+    data.history.push({ role: "user", parts: [...this.#takeNotes(), { type: "text", text }] });
+    const item = this.#addItem({ type: "user", text });
+    try {
+      await this.save();
+    } catch (error) {
+      data.history.pop();
+      data.transcript.splice(data.transcript.indexOf(item), 1);
+      this.#controller = null;
+      throw new CoreError("failed", `The session could not be saved: ${errorText(error)}`);
+    }
+    this.#emitItem(item);
+    this.#emitStatus();
+    this.#run = this.#turn(controller.signal);
+  }
+
+  async stop(): Promise<void> {
+    if (!this.#controller) return;
+    this.#controller.abort();
+    for (const { settle } of [...this.#pending.values()]) settle({ decision: "deny" });
+    let timer: NodeJS.Timeout | undefined;
+    await Promise.race([this.#run, new Promise<void>((r) => (timer = setTimeout(r, STOP_WAIT_MS)))]);
+    clearTimeout(timer);
+  }
+
+  async setMode(mode: AgentMode): Promise<void> {
+    if (mode !== "ask" && mode !== "plan" && mode !== "auto-edit") {
+      throw new CoreError("bad-request", "Unknown mode.");
+    }
+    if (mode === "auto-edit" && !this.#project().trusted) {
+      throw new CoreError("untrusted", "Auto-edit works only in projects you have marked as trusted.");
+    }
+    this.data.mode = mode;
+    if (mode === "plan") {
+      for (const { request, settle } of [...this.#pending.values()]) {
+        if (request.kind !== "plan") settle({ decision: "deny", feedback: "I switched to plan mode." });
+      }
+    }
+    await this.save();
+    this.#emitStatus();
+  }
+
+  reply(requestId: string, reply: PermissionReply): void {
+    const pending = this.#pending.get(requestId);
+    if (!pending) throw new CoreError("not-found", "This request is no longer waiting for an answer.");
+    if (!["allow", "allow-always", "deny"].includes(reply?.decision)) {
+      throw new CoreError("bad-request", "Unknown decision.");
+    }
+    if (reply.feedback !== undefined && typeof reply.feedback !== "string") {
+      throw new CoreError("bad-request", "Feedback must be text.");
+    }
+    if (reply.acceptedHunks !== undefined) {
+      const { request } = pending;
+      const count = request.kind === "edit" ? request.hunks.length : 0;
+      const valid = request.kind === "edit" && Array.isArray(reply.acceptedHunks) &&
+        reply.acceptedHunks.every((n) => Number.isInteger(n) && n >= 0 && n < count) &&
+        new Set(reply.acceptedHunks).size === reply.acceptedHunks.length;
+      if (!valid) throw new CoreError("bad-request", "The list of accepted changes is not valid.");
+    }
+    pending.settle(structuredClone(reply));
+  }
+
+  async undo(): Promise<string[]> {
+    this.#assertIdle();
+    this.#project();
+    const { data } = this;
+    if (data.checkpoints.length === 0) return [];
+    this.#undoing = true;
+    try {
+      const workspace = this.#workspace();
+      const backups = path.join(this.dir, "backups", new Date().toISOString().replaceAll(":", "-"));
+      const restored: string[] = [];
+      const failed: string[] = [];
+      // Latest first: one file can be reached under two names, through a link.
+      for (const point of data.checkpoints.toReversed()) {
+        try {
+          const target = await resolveForWrite(workspace, point.path);
+          const exists = await workspace.exists(target.relative);
+          if (exists) await writeAtomic(path.join(backups, target.relative), await readFile(target.absolute));
+          if (point.copy !== null) {
+            const original = await readFile(path.join(this.dir, "checkpoints", point.copy), "utf8");
+            await workspace.write(target.relative, original);
+          } else if (exists) {
+            await workspace.delete(target.relative);
+          }
+          restored.push(point.path);
+          data.checkpoints.splice(data.checkpoints.indexOf(point), 1);
+        } catch (error) {
+          failed.push(`${point.path} (${errorText(error)})`);
+        }
+      }
+      if (restored.length > 0) {
+        data.notes.push(`The person undid your changes to these files, which are now as they were before you changed them: ${restored.join(", ")}. Read them again before you edit them.`);
+        this.#emitItem(this.#addItem({
+          type: "notice", level: "info",
+          text: `Undid the agent's changes to ${restored.join(", ")}. The versions before the undo are kept in ${backups}.`,
+        }));
+      }
+      await this.#record("undo", `Undid changes to ${restored.length} file(s)`, { restored, failed, backups });
+      await this.save();
+      this.#emitStatus();
+      if (failed.length > 0) throw new CoreError("failed", `Not everything could be restored: ${failed.join("; ")}`);
+      return restored;
+    } finally {
+      this.#undoing = false;
+    }
+  }
+
+  /** Ends all activity; the object must not be used afterwards. */
+  async close(options: { remove: boolean }): Promise<void> {
+    await this.stop();
+    if (options.remove) this.#deleted = true;
+    await this.#saving;
+    if (options.remove) await rm(this.dir, { recursive: true, force: true });
+  }
+
+  /** Writes the state as it is when the write begins, one write at a time. */
+  save(): Promise<void> {
+    const write = this.#saving.then(async () => {
+      if (this.#deleted) return;
+      await writeAtomic(path.join(this.dir, "session.json"), JSON.stringify(this.data));
+    });
+    this.#saving = write.catch(() => {});
+    return write;
+  }
+
+  // ---------------------------------------------------------- the turn loop
+
+  async #turn(signal: AbortSignal): Promise<void> {
+    let ending: { level: "info" | "error"; text: string } | null = null;
+    try {
+      ending = await this.#loop(signal);
+    } catch (error) {
+      if (signal.aborted) {
+        ending = { level: "info", text: "Stopped." };
+        this.data.notes.push("The person stopped the previous turn before it was finished.");
+      } else {
+        ending = { level: "error", text: this.#redact(errorText(error)) };
+        await this.#record("error", ending.text, {
+          kind: error instanceof ProviderError ? error.kind : "failed",
+        }).catch(() => {});
+      }
+    }
+    closeToolCalls(this.data, "Not run: the turn ended before this.");
+    for (const item of this.data.transcript) {
+      if (item.type === "tool" && item.status === "running") {
+        item.status = "error";
+        item.output ||= "Not finished.";
+        this.#emitItem(item);
+      }
+    }
+    if (ending) this.#emitItem(this.#addItem({ type: "notice", ...ending }));
+    this.data.updatedAt = new Date().toISOString();
+    await this.save().catch(() => {});
+    this.#controller = null;
+    this.#emitStatus();
+  }
+
+  /** Returns what to tell the person at the end, if anything. */
+  async #loop(signal: AbortSignal): Promise<{ level: "info" | "error"; text: string } | null> {
+    const { data } = this;
+    /** The answer on screen; a repeated request writes into it again. */
+    const screen: { item: AssistantItem | null } = { item: null };
+    let retries = 0;
+    let pauses = 0;
+    let badTurns = 0;
+    let shortenFor: "limit" | "overflow" | null = null;
+    let overflowed = false;
+    let droppedRaw = false;
+
+    for (let calls = 0; calls < this.#maxModelCalls; calls++) {
+      signal.throwIfAborted();
+      if (this.#mode() === "plan") data.offersPlan = true;
+      let response: ModelResponse;
+      try {
+        shortenFor ??= this.#isTooLong() ? "limit" : null;
+        if (shortenFor) {
+          await this.#compact(shortenFor === "overflow", signal);
+          shortenFor = null;
+        }
+        response = await this.#answer(signal, screen);
+      } catch (error) {
+        if (signal.aborted || !(error instanceof ProviderError)) throw error;
+        const canRetry =
+          (error.kind === "retry" && retries++ < MAX_RETRIES) ||
+          (error.kind === "overflow" && !overflowed && (overflowed = true)) ||
+          // The vendor may no longer accept its own earlier content. Leaving
+          // all of it out is always valid.
+          (error.kind === "bad-request" && !droppedRaw && data.history.some(hasRaw) && (droppedRaw = true));
+        if (!canRetry) throw error;
+        if (error.kind === "overflow") shortenFor = "overflow";
+        if (error.kind === "bad-request") data.rawEpoch++;
+        await this.#record("error", this.#redact(error.message), { kind: error.kind, retrying: true });
+        continue;
+      }
+      screen.item = null;
+      retries = 0;
+      overflowed = false;
+
+      if (response.stopReason === "refusal") {
+        // What came before a refusal must not be used or sent back.
+        return { level: "error", text: `The model declined to continue${response.stopDetail ? ` (${response.stopDetail})` : ""}. Try to put the request differently, or start a new session.` };
+      }
+      const { text, toolCalls, raw, stopReason } = response;
+      if (text || toolCalls.length > 0) {
+        data.history.push({
+          role: "assistant", text, toolCalls,
+          ...(raw === undefined ? {} : { raw, rawKey: this.#lastRawKey }),
+        });
+        await this.save();
+      }
+
+      if (stopReason === "pause") {
+        if (++pauses > MAX_PAUSES) return { level: "error", text: "The model paused too often without finishing." };
+        continue;
+      }
+      if (toolCalls.length === 0) {
+        if (stopReason === "max-tokens") return { level: "info", text: "The answer reached the length limit of the model. Ask it to continue if something is missing." };
+        if (stopReason === "other") return { level: "error", text: `The model stopped early (${response.stopDetail ?? "no reason given"}).` };
+        return text ? null : { level: "info", text: "The model gave an empty answer." };
+      }
+
+      // Calls are complete only if the model stopped in order to make them.
+      const cut = stopReason !== "tool-use";
+      const allBad = await this.#runTools(toolCalls, cut, signal);
+      signal.throwIfAborted();
+      badTurns = allBad ? badTurns + 1 : 0;
+      if (cut && stopReason !== "max-tokens") return { level: "error", text: `The model stopped early (${response.stopDetail ?? "no reason given"}).` };
+      if (badTurns >= MAX_BAD_TURNS) return { level: "error", text: "The model repeatedly made tool calls that could not be read. Try again, or use another model." };
+    }
+    return { level: "info", text: `Paused after ${this.#maxModelCalls} model requests in one turn. Send a message to continue.` };
+  }
+
+  /** Asks for the next answer and shows it as it arrives. */
+  async #answer(signal: AbortSignal, screen: { item: AssistantItem | null }): Promise<ModelResponse> {
+    let text = "";
+    const previous = screen.item?.text ?? "";
+    if (screen.item) {
+      screen.item.text = "";
+      this.#emitItem(screen.item);
+    }
+    const onText = (delta: string) => {
+      if (signal.aborted) return;
+      text += delta;
+      screen.item ??= this.#addItem({ type: "assistant", text: "" });
+      screen.item.text = text;
+      this.#deps.emit("session.delta", { sessionId: this.data.id, itemId: screen.item.id, text: delta });
+    };
+    try {
+      const response = await this.#request(this.data.history, toolSpecs(this.data.offersPlan), "turn", signal, onText);
+      // The size the next request will at least have.
+      if (this.data.floorTokens < 0) this.data.floorTokens = this.data.lastInputTokens;
+      return response;
+    } catch (error) {
+      if (signal.aborted && text) this.data.history.push({ role: "assistant", text, toolCalls: [] });
+      throw error;
+    } finally {
+      if (screen.item) {
+        screen.item.text ||= previous;
+        this.#emitItem(screen.item);
+      }
+      this.#emitStatus();
+    }
+  }
+
+  #lastRawKey = "";
+
+  async #request(
+    history: Message[], tools: ToolSpec[], purpose: "turn" | "summary", signal: AbortSignal, onText: (delta: string) => void,
+  ): Promise<ModelResponse> {
+    const { data } = this;
+    const config = this.#deps.getModel();
+    const provider = this.#providerFactory(config, this.#deps.secrets.get(config.provider));
+    const system = await this.#systemText();
+    const rawKey = hash([config.provider, config.model, provider.endpoint, system, tools, data.rawEpoch]);
+    const messages = withValidRaw(history, rawKey);
+
+    const baseUrl = publicUrl(provider.endpoint);
+    const endpoint = `${config.provider} ${config.model} ${baseUrl}`;
+    // The whole conversation goes to a server that has not seen it.
+    if (data.endpoint !== endpoint) data.newFiles.push(...data.filesInHistory);
+    data.endpoint = endpoint;
+    const files = [...new Set(data.newFiles)];
+    const commandOutputs = data.newCommands;
+    data.filesInHistory = [...new Set([...data.filesInHistory, ...files])];
+    data.newFiles = [];
+    data.newCommands = [];
+    await this.#record("model-request", `Sent ${messages.length} message(s) to ${config.model}`, {
+      provider: config.provider, model: config.model, baseUrl, purpose, messages: messages.length, files, commandOutputs,
+    });
+
+    const response = await abortable(provider.stream({ system, messages, tools, signal, onText }), signal);
+
+    this.#lastRawKey = rawKey;
+    const { usage } = response;
+    const total = data.usage;
+    if (usage) {
+      total.inputTokens += usage.inputTokens;
+      total.outputTokens += usage.outputTokens;
+      total.cacheReadTokens += usage.cacheReadTokens;
+      total.cacheWriteTokens += usage.cacheWriteTokens;
+    }
+    total.estimatedCostUsd = total.estimatedCostUsd === null || response.costUsd === null
+      ? null
+      : total.estimatedCostUsd + response.costUsd;
+    data.lastInputTokens = usage
+      ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
+      : Math.ceil((system.length + JSON.stringify(messages).length) / 4);
+    await this.#record("model-response", `${config.model} answered (${response.stopReason})`, {
+      usage, costUsd: response.costUsd, stopReason: response.stopReason, toolCalls: response.toolCalls.map((c) => c.name),
+      ...(response.servedBy ? { servedBy: response.servedBy } : {}),
+    });
+    if (response.stopReason === "overflow") {
+      throw new ProviderError("overflow", "The conversation is too long for this model.");
+    }
+    return response;
+  }
+
+  async #systemText(): Promise<string> {
+    const { trusted, name, instructionsFile } = this.#project();
+    if (this.#system?.trusted === trusted) return this.#system.text;
+    let instructions: { file: string; text: string } | null = null;
+    if (trusted && instructionsFile) {
+      try {
+        const { content } = await this.#workspace().read(instructionsFile);
+        instructions = { file: instructionsFile, text: content.slice(0, MAX_INSTRUCTIONS) };
+        this.data.newFiles.push(instructionsFile);
+      } catch (error) {
+        await this.#notice("error", `The project instructions in ${instructionsFile} could not be read: ${errorText(error)}`);
+      }
+    }
+    const text = systemPrompt({ projectName: name, platform: process.platform, instructions });
+    this.#system = { trusted, text };
+    return text;
+  }
+
+  // ----------------------------------------------------------- compaction
+
+  #isTooLong(): boolean {
+    const limit = this.#deps.getModel().contextLimit || DEFAULT_CONTEXT_LIMIT;
+    return this.data.lastInputTokens > Math.max(limit, this.data.floorTokens * 1.5);
+  }
+
+  /** Replaces the history sent to the model by a summary; the transcript stays. */
+  async #compact(overflow: boolean, signal: AbortSignal): Promise<void> {
+    const { data } = this;
+    const ask: Message = { role: "user", parts: [{ type: "text", text: SUMMARY_REQUEST }] };
+    const attempts: (() => Promise<ModelResponse>)[] = [];
+    const silent = () => {};
+    if (!overflow) {
+      attempts.push(() => this.#request([...data.history, ask], toolSpecs(data.offersPlan), "summary", signal, silent));
+    }
+    // When the conversation itself does not fit, summarise extracts of it.
+    const limit = this.#deps.getModel().contextLimit || DEFAULT_CONTEXT_LIMIT;
+    for (const divisor of [1, 4, 16]) {
+      const text = `${digest(data.history, Math.floor((limit * 2) / divisor))}\n\n${SUMMARY_REQUEST}`;
+      attempts.push(() =>
+        this.#request([{ role: "user", parts: [{ type: "text", text }] }], [], "summary", signal, silent));
+    }
+    let summary = "";
+    for (const [i, attempt] of attempts.entries()) {
+      try {
+        const { text, stopReason } = await attempt();
+        if (stopReason !== "refusal") summary = text.trim();
+        if (summary) break;
+      } catch (error) {
+        const again = error instanceof ProviderError && error.kind === "overflow" && i < attempts.length - 1;
+        if (!again) throw error;
+      }
+    }
+    if (!summary) throw new ProviderError("unknown", "The conversation is too long, and the model could not summarise it. Start a new session.");
+
+    data.toldMode = "";
+    data.history = [{
+      role: "user",
+      parts: [
+        { type: "text", text: continuation({ summary, request: data.lastRequest, changedFiles: data.checkpoints.map((c) => c.path) }) },
+        ...this.#takeNotes(),
+      ],
+    }];
+    data.lastInputTokens = 0;
+    data.floorTokens = -1;
+    data.filesInHistory = [];
+    await this.#notice("info", "The conversation became long, so the model now works from a summary of it. Everything is still shown here.");
+    await this.save();
+    this.#emitStatus();
+  }
+
+  // ---------------------------------------------------------------- tools
+
+  /** Runs the calls of one answer in order and appends one message with all
+   *  results. Returns whether none of the calls could be read. */
+  async #runTools(calls: ToolCall[], cut: boolean, signal: AbortSignal): Promise<boolean> {
+    const { data } = this;
+    let bad = 0;
+    for (const call of calls) {
+      const item = this.#addItem({
+        type: "tool", name: call.name, title: toolTitle(call.name, call.input), input: call.input, status: "running", output: "",
+      }) as ToolItem;
+      this.#emitItem(item);
+      // On disk first: after a crash it is visible that this had begun.
+      await this.save();
+      let outcome: Outcome;
+      if (signal.aborted) {
+        outcome = { status: "error", output: "Not run: the person stopped the turn." };
+      } else if (cut) {
+        bad++;
+        outcome = { status: "error", output: "Not run: your answer reached the length limit, so this call may be incomplete. Make it again in smaller parts." };
+      } else if (call.invalid !== undefined) {
+        bad++;
+        outcome = { status: "error", output: `Not run: the input is not valid JSON: ${JSON.stringify({ INVALID_JSON: call.invalid.slice(0, 2000) })}` };
+      } else {
+        let tool: ToolInput | undefined;
+        try {
+          tool = parseTool(call.name, call.input);
+          outcome = await this.#runTool(tool, item, signal);
+        } catch (error) {
+          if (!tool) bad++;
+          outcome = { status: "error", output: signal.aborted ? "Stopped by the person." : errorText(error) };
+        }
+      }
+      item.status = outcome.status;
+      item.output = outcome.output;
+      const result: ToolResult = {
+        type: "tool-result", callId: call.id, output: outcome.output, isError: outcome.status !== "done",
+      };
+      data.results.push(result);
+      await this.#record("tool", item.title, { name: call.name, input: call.input, status: outcome.status });
+      await this.save();
+      this.#emitItem(item);
+      this.#emitStatus();
+    }
+    data.history.push({ role: "user", parts: [...data.results, ...this.#takeNotes()] });
+    data.results = [];
+    await this.save();
+    return bad === calls.length;
+  }
+
+  async #runTool(tool: ToolInput, item: ToolItem, signal: AbortSignal): Promise<Outcome> {
+    switch (tool.name) {
+      case "write_file":
+      case "edit_file":
+        return editFile(this.#host(signal), tool);
+      case "run_command": {
+        const outcome = await executeCommand(this.#host(signal), tool, (output) => {
+          item.output = output;
+          this.#emitItem(item);
+        });
+        if (outcome.status !== "denied") this.data.newCommands.push(this.#redact(tool.input.command));
+        return outcome;
+      }
+      case "propose_plan": {
+        if (this.#mode() !== "plan") {
+          return { status: "error", output: "There is no need for a plan: the mode is not \"plan\". Go ahead with the work." };
+        }
+        const reply = await this.#ask({ kind: "plan", plan: tool.input.plan }, signal);
+        if (reply.decision === "deny") {
+          return { status: "denied", output: `The person did not approve the plan.${reply.feedback?.trim() ? ` They said: ${reply.feedback.trim()}` : ""} The mode is still "plan".` };
+        }
+        if (this.#mode() === "plan") await this.#switchMode("ask");
+        return { status: "done", output: PLAN_OK };
+      }
+      default: {
+        const { output, files } = await abortable(runReadTool(tool, this.#workspace()), signal);
+        this.data.newFiles.push(...files);
+        return { status: "done", output };
+      }
+    }
+  }
+
+  #host(signal: AbortSignal): ActionHost {
+    return {
+      deps: this.#deps,
+      signal,
+      project: () => this.#project(),
+      workspace: () => this.#workspace(),
+      mode: () => this.#mode(),
+      switchMode: (mode) => this.#switchMode(mode),
+      ask: (question) => this.#ask(question, signal),
+      decided: (decision, by, what) => this.#record("permission", `${decision === "allow" ? "Allowed" : "Denied"} by ${by}: ${what}`, { decision, by }),
+      notice: (level, text) => this.#notice(level, text),
+      checkpoint: (file, original) => this.#checkpoint(file, original),
+    };
+  }
+
+  async #checkpoint(file: string, original: Uint8Array | null): Promise<{ discard(): Promise<void> }> {
+    const { checkpoints } = this.data;
+    if (checkpoints.some((c) => c.path === file)) return { discard: async () => {} };
+    const copy = original ? randomUUID() : null;
+    if (original && copy) await writeAtomic(path.join(this.dir, "checkpoints", copy), original);
+    const point = { path: file, created: original === null, copy };
+    checkpoints.push(point);
+    // On disk before the file changes, so that a crash cannot lose the original.
+    await this.save();
+    return {
+      discard: async () => {
+        checkpoints.splice(checkpoints.indexOf(point), 1);
+        await this.save();
+      },
+    };
+  }
+
+  async #ask(question: Question, signal: AbortSignal): Promise<PermissionReply> {
+    signal.throwIfAborted();
+    const id = randomUUID();
+    const request = { id, sessionId: this.data.id, ...question } as PermissionRequest;
+    const reply = await new Promise<PermissionReply>((settle) => {
+      this.#pending.set(id, { request, settle });
+      this.#emitStatus();
+    });
+    this.#pending.delete(id);
+    this.#emitStatus();
+    const what = question.kind === "edit" ? `edit ${question.path}` : question.kind === "command" ? `run ${question.command}` : "plan";
+    const by = signal.aborted ? "stop" : "person";
+    await this.#record("permission", `${reply.decision === "deny" ? "Denied" : "Allowed"} by ${by}: ${what}`, { ...reply, by });
+    return reply;
+  }
+
+  // -------------------------------------------------------------- helpers
+
+  #assertIdle(): void {
+    if (this.#controller || this.#undoing) throw new CoreError("busy", "The agent is still working in this session.");
+  }
+
+  #project(): ProjectInfo {
+    const project = this.#deps.getProject();
+    if (project?.root !== this.root) throw new CoreError("no-project", "The project of this session is not open.");
+    return project;
+  }
+
+  #workspace(): Workspace {
+    this.#project();
+    const workspace = this.#deps.getWorkspace();
+    if (!workspace) throw new CoreError("no-project", "The project of this session is not open.");
+    return workspace;
+  }
+
+  /** The mode that counts now: auto-edit ends when trust is withdrawn. */
+  #mode(): AgentMode {
+    const project = this.#deps.getProject();
+    if (this.data.mode === "auto-edit" && project?.root === this.root && !project.trusted) this.data.mode = "ask";
+    return this.data.mode;
+  }
+
+  async #switchMode(mode: AgentMode): Promise<void> {
+    this.data.mode = mode;
+    await this.save();
+    this.#emitStatus();
+  }
+
+  /** Notes for the next user message, with the mode if it is news. */
+  #takeNotes(): UserPart[] {
+    const { data } = this;
+    const notes = data.notes.map(note);
+    data.notes = [];
+    const trusted = this.#deps.getProject()?.trusted ?? false;
+    const mode = this.#mode();
+    const told = `${mode} ${trusted}`;
+    if (told !== data.toldMode) notes.push(modeNote(mode, trusted));
+    data.toldMode = told;
+    return notes.map((text) => ({ type: "text", text }));
+  }
+
+  #addItem<T extends TranscriptItem extends infer I ? (I extends unknown ? Omit<I, "id" | "at"> : never) : never>(
+    item: T,
+  ): Extract<TranscriptItem, { type: T["type"] }> {
+    const full = { ...item, id: randomUUID(), at: new Date().toISOString() } as unknown as
+      Extract<TranscriptItem, { type: T["type"] }>;
+    this.data.transcript.push(full);
+    return full;
+  }
+
+  async #notice(level: "info" | "error", text: string): Promise<void> {
+    this.#emitItem(this.#addItem({ type: "notice", level, text: this.#redact(text) }));
+  }
+
+  #emitItem(item: TranscriptItem): void {
+    this.#deps.emit("session.item", { sessionId: this.data.id, item: structuredClone(item) });
+  }
+
+  #status(): Omit<SessionState, "id" | "transcript"> {
+    return {
+      title: this.data.title,
+      mode: this.#mode(),
+      running: this.running,
+      usage: this.data.usage,
+      changedFiles: this.data.checkpoints.map(({ path, created }) => ({ path, created })),
+      pending: [...this.#pending.values()].map((p) => p.request),
+    };
+  }
+
+  #emitStatus(): void {
+    this.#deps.emit("session.status", { sessionId: this.data.id, ...structuredClone(this.#status()) });
+  }
+
+  #record(kind: ActivityEntry["kind"], summary: string, detail: unknown): Promise<void> {
+    if (this.#deleted) return Promise.resolve();
+    return this.log.append({
+      at: new Date().toISOString(),
+      sessionId: this.data.id,
+      kind,
+      summary: this.#redact(summary),
+      detail: redactDeep(detail, (text) => this.#redact(text)),
+    });
+  }
+
+  #redact(text: string): string {
+    const { secrets } = this.#deps;
+    return redact(text, [secrets.get("anthropic"), secrets.get("openai-compatible")]);
+  }
+}
+
+// ------------------------------------------------------------------ functions
+
+function titleFrom(text: string): string {
+  const line = text.trim().split("\n")[0]!.replace(/\s+/g, " ").trim();
+  return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function hash(value: unknown): string {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 24);
+}
+
+function hasRaw(message: Message): boolean {
+  return message.role === "assistant" && message.raw !== undefined;
+}
+
+/**
+ * Vendor content is valid only for the model, system prompt and tools it was
+ * made with. It can be left out from the start of a conversation, but not from
+ * the middle: once a message does not match, nothing before it is sent.
+ */
+function withValidRaw(history: Message[], rawKey: string): Message[] {
+  const lastInvalid = history.findLastIndex((m) => m.role === "assistant" && hasRaw(m) && m.rawKey !== rawKey);
+  return history.map((message, i) => {
+    if (message.role !== "assistant" || i > lastInvalid) return message;
+    const { raw: _, rawKey: __, ...neutral } = message;
+    return neutral;
+  });
+}
+
+/** Settles with the promise, or fails at once when the signal aborts. */
+function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(new ProviderError("aborted", "Stopped."));
+    if (signal.aborted) onAbort();
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+function redactDeep(value: unknown, clean: (text: string) => string): unknown {
+  if (typeof value === "string") return clean(value);
+  if (Array.isArray(value)) return value.map((v) => redactDeep(v, clean));
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [clean(k), redactDeep(v, clean)]));
+  }
+  return value;
+}
+
+/** The conversation as text of limited length, keeping mostly the latest part. */
+function digest(history: Message[], maxChars: number): string {
+  const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)} [...]` : text);
+  const lines = history.flatMap((message): string[] => {
+    if (message.role === "assistant") {
+      return [
+        ...(message.text ? [`Assistant: ${clip(message.text, 4000)}`] : []),
+        ...message.toolCalls.map((c) => `Assistant called ${c.name}: ${clip(JSON.stringify(c.input), 600)}`),
+      ];
+    }
+    return message.parts.map((part) =>
+      part.type === "text" ? `Person: ${clip(part.text, 6000)}` : `Tool result: ${clip(part.output, 800)}`);
+  });
+  const text = lines.join("\n");
+  if (text.length <= maxChars) return text;
+  const head = Math.floor(maxChars / 4);
+  return `${text.slice(0, head)}\n[... left out ...]\n${text.slice(text.length - (maxChars - head))}`;
+}

@@ -1,0 +1,435 @@
+/**
+ * Drives the built window (dist/ui) in Chrome against the mock core.
+ *   npx vite build && node test/ui/run.mjs [part of a flow name]
+ * Set KHULA_SHOTS to a folder to keep screenshots, CHROME to another browser,
+ * KHULA_UI to a build in another folder.
+ */
+import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { chromium } from "playwright-core";
+import { startMock } from "./mock-core.mjs";
+
+const ROOT = "/work/basket";
+const shots = process.env.KHULA_SHOTS;
+if (shots) mkdirSync(shots, { recursive: true });
+
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME ?? "/usr/bin/google-chrome",
+  args: ["--no-sandbox"],
+});
+const results = [];
+const only = process.argv[2];
+
+/** Runs one flow in a fresh browser profile, and fails it on any page error or stray request. */
+async function flow(name, options, run) {
+  if (only && !name.includes(only)) return;
+  const mock = await startMock(options.mock);
+  const context = await browser.newContext({
+    viewport: options.viewport ?? { width: 1360, height: 860 }, colorScheme: options.theme ?? "dark", reducedMotion: "reduce",
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  context.setDefaultTimeout(6000);
+  const page = await context.newPage();
+  const problems = [];
+  page.on("pageerror", (error) => problems.push(`page error: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !(options.offline && /WebSocket|ERR_CONNECTION/.test(message.text()))) problems.push(`console: ${message.text()}`);
+  });
+  page.on("request", (request) => {
+    if (!/^(blob:|data:)/.test(request.url()) && !request.url().startsWith(mock.origin)) problems.push(`request left the machine: ${request.url()}`);
+  });
+  if (options.init) await page.addInitScript(options.init);
+  const started = Date.now();
+  try {
+    await page.goto(mock.url);
+    await run(page, mock, context);
+    assert.deepEqual(problems, []);
+    results.push([name, true]);
+    console.log(`ok    ${name} (${Date.now() - started} ms)`);
+  } catch (error) {
+    results.push([name, false]);
+    console.error(`FAIL  ${name}\n${error.stack}\n${problems.join("\n")}`);
+    if (shots) await page.screenshot({ path: `${shots}/fail-${name.replace(/\W+/g, "-")}.png` });
+  } finally {
+    await context.close();
+    await mock.close();
+  }
+}
+const shoot = (page, name) => (shots ? page.screenshot({ path: `${shots}/${name}.png` }) : undefined);
+const opened = { project: ROOT, trusted: true };
+const button = (page, name, exact = true) => page.getByRole("button", { name, exact });
+const editorText = (page) => page.locator(".code-host:visible .view-lines").first().innerText().then((text) => text.replaceAll("\u00a0", " "));
+const until = async (check, what) => {
+  for (let i = 0; i < 80; i++) {
+    if (await check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  assert.fail(`Timed out waiting: ${what}`);
+};
+const openFromTree = async (page, ...path) => {
+  for (const name of path) await page.getByRole("treeitem", { name, exact: true }).click();
+  await page.locator(".code-host:visible .view-lines").first().waitFor();
+};
+const send = async (page, text) => {
+  await page.getByLabel("Message to the agent").fill(text);
+  await page.keyboard.press("Enter");
+};
+
+await flow("welcome, trust and restricted mode", {}, async (page, mock) => {
+  await page.getByRole("heading", { name: "Khula" }).waitFor();
+  assert.ok(!page.url().includes("token"), "the token must leave the address bar");
+  await shoot(page, "welcome-dark");
+  await page.getByLabel("Full path").fill("/work/missing");
+  await button(page, "Open folder").click();
+  await page.getByText("There is no folder at /work/missing.").first().waitFor();
+  await page.getByLabel("Full path").fill(ROOT);
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByText("Do you trust the files").waitFor();
+  await shoot(page, "trust-dark");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Stay restricted");
+  await page.keyboard.press("Enter");
+  await button(page, "Restricted mode").waitFor();
+  assert.ok(await page.getByRole("radio", { name: "Auto-edit" }).isDisabled());
+  await button(page, "Git").click();
+  await page.getByText("Git is off in restricted mode").waitFor();
+  await page.keyboard.press("Control+`");
+  await page.getByText("The terminal is off in restricted mode").waitFor();
+  await shoot(page, "restricted-dark");
+  assert.ok(!mock.calls.some((c) => /^(git|terminal)\./.test(c.method)), "nothing may run before trust");
+  await button(page, "Restricted mode").click();
+  await button(page, "Trust this folder").click();
+  await until(() => mock.lastCall("project.trust")?.trusted === true, "trust is sent");
+  await page.getByRole("region", { name: "Changes" }).waitFor();
+  await page.reload();
+  await page.getByRole("region", { name: "Changes" }).waitFor();
+  await button(page, "Files").click();
+  await page.getByRole("treeitem", { name: "README.md" }).waitFor();
+});
+
+await flow("native folder picker", { init: () => { window.khulaDesktop = { pickFolder: async () => "/work/picked" }; } }, async (page, mock) => {
+  await button(page, "Choose a folder\u2026").click();
+  await until(() => mock.lastCall("project.open")?.root === "/work/picked", "picked folder opens");
+});
+
+await flow("files: tree, edit, save, create, rename, delete", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).click();
+  await page.getByRole("treeitem", { name: "price.ts" }).waitFor();
+  // Keyboard: down past "ui" to price.ts, Enter opens it.
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await until(async () => (await editorText(page)).includes("Adds up a basket"), "file is shown");
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.type("// mine\n");
+  await page.getByRole("tab", { name: "price.ts, unsaved" }).waitFor();
+  await page.keyboard.press("Control+s");
+  await until(() => mock.files.get("src/price.ts").startsWith("// mine\n"), "file is written");
+  await page.getByRole("tab", { name: "price.ts", exact: true }).waitFor();
+  assert.ok(mock.lastCall("fs.write").baseVersion, "saves say which version they are based on");
+
+  await page.keyboard.type("x");
+  await button(page, "Close price.ts, unsaved").click();
+  await page.getByText("Save changes to price.ts?").waitFor();
+  await button(page, "Cancel").click();
+  await button(page, "Close price.ts, unsaved").click();
+  await button(page, "Close without saving").click();
+  await page.getByText("Nothing open yet.").waitFor();
+
+  await button(page, "New file").click();
+  await page.getByLabel("File name").fill("notes.md");
+  await page.keyboard.press("Enter");
+  await page.getByRole("tab", { name: "notes.md" }).waitFor();
+  assert.deepEqual(mock.lastCall("fs.create"), { path: "src/notes.md", type: "file" });
+  await page.getByRole("treeitem", { name: "notes.md" }).focus();
+  await page.keyboard.press("F2");
+  await page.getByLabel("New name for notes.md").fill("todo.md");
+  await page.keyboard.press("Enter");
+  await page.getByRole("tab", { name: "todo.md" }).waitFor();
+  await page.getByRole("treeitem", { name: "todo.md" }).focus();
+  await page.keyboard.press("Delete");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Cancel");
+  await button(page, "Delete").click();
+  await until(() => !mock.files.has("src/todo.md"), "file is deleted");
+  await until(async () => await page.getByRole("tab", { name: "todo.md" }).count() === 0, "its tab closes");
+
+  mock.writeOnDisk("from-outside.txt", "hi");
+  await page.getByRole("treeitem", { name: "from-outside.txt" }).waitFor();
+});
+
+await flow("files: changes on disk and conflicts", { mock: opened }, async (page, mock) => {
+  await openFromTree(page, "README.md");
+  mock.writeOnDisk("README.md", "# Changed outside\n");
+  await until(async () => (await editorText(page)).includes("Changed outside"), "clean file reloads");
+  assert.equal(await page.getByRole("tab", { name: "README.md, unsaved" }).count(), 0);
+
+  await page.locator(".code-host:visible .view-lines").click();
+  await page.keyboard.type("mine ");
+  mock.writeOnDisk("README.md", "# Theirs\n");
+  await page.getByText("This file changed on disk while you were editing it.").waitFor();
+  await shoot(page, "conflict-dark");
+  await button(page, "Load theirs").click();
+  await until(async () => (await editorText(page)).includes("Theirs"), "their text is loaded");
+
+  // No event this time: the conflict is found by the save itself.
+  await page.locator(".code-host:visible .view-lines").click();
+  await page.keyboard.type("again ");
+  mock.files.set("README.md", "# Silent\n");
+  await page.keyboard.press("Control+s");
+  await button(page, "Keep mine").click();
+  assert.equal(mock.files.get("README.md"), "# Silent\n");
+  await page.keyboard.press("Control+s");
+  await until(() => mock.files.get("README.md").includes("again"), "my text wins after I say so");
+
+  // Saving keeps Windows line ends and the byte order mark.
+  mock.files.set("windows.txt", "\ufeffone\r\ntwo\r\n");
+  await page.keyboard.press("Control+p");
+  await page.keyboard.type("windows");
+  await page.getByRole("option", { name: /windows/ }).waitFor();
+  await page.keyboard.press("Enter");
+  await page.getByRole("tab", { name: "windows.txt" }).waitFor();
+  await until(async () => (await editorText(page)).includes("two"), "file is shown");
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("three");
+  await page.keyboard.press("Control+s");
+  await until(() => mock.files.get("windows.txt") !== "\ufeffone\r\ntwo\r\n", "file is written");
+  assert.equal(mock.files.get("windows.txt"), "\ufeffone\r\ntwo\r\nthree");
+  await page.getByRole("tab", { name: "README.md" }).click();
+
+  mock.writeOnDisk("README.md", null);
+  await page.getByText("This file was deleted on disk.").waitFor();
+  await button(page, "Save it again").click();
+  await until(() => mock.files.get("README.md")?.includes("again"), "the file is written back");
+});
+
+await flow("quick open, palette and search", { mock: opened }, async (page) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await page.keyboard.press("Control+p");
+  await page.keyboard.type("tax");
+  await page.getByRole("option", { name: /tax\.ts/ }).waitFor();
+  await shoot(page, "quick-open-dark");
+  await page.keyboard.press("Enter");
+  await page.getByRole("tab", { name: "tax.ts" }).waitFor();
+  await page.keyboard.press("Control+Shift+p");
+  await page.keyboard.type("light");
+  await page.keyboard.press("Enter");
+  await until(() => page.evaluate(() => document.documentElement.dataset.theme === "light"), "theme switches");
+  await page.keyboard.press("Control+Shift+f");
+  await page.keyboard.type("price");
+  await page.getByText("4 matches in 3 files.").waitFor();
+  await button(page, "Match case").click();
+  await shoot(page, "search-light");
+  await button(page, /^src\/price\.ts, line 7/, false).click();
+  await page.getByText("Line 7, column").waitFor();
+});
+
+await flow("git: diff, stage, commit", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await button(page, "Git").click();
+  await button(page, "src/tax.ts, modified. Show changes").click();
+  await page.locator(".monaco-diff-editor").waitFor();
+  await page.getByText("last commit, against what is staged").waitFor();
+  await until(async () => (await page.locator(".monaco-diff-editor").innerText()).includes("1.14"), "old text is in the diff");
+  await shoot(page, "git-dark");
+  await button(page, "Stage test/price.test.ts").click();
+  await button(page, "Commit 2 files").waitFor();
+  await page.getByLabel("Commit message").fill("Raise tax");
+  await page.keyboard.press("Control+Enter");
+  await until(() => mock.lastCall("git.commit")?.message === "Raise tax", "commit is sent");
+  await page.getByText("Nothing staged").waitFor();
+});
+
+await flow("terminal", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await page.keyboard.press("Control+`");
+  await page.locator(".xterm-rows").getByText("basket").first().waitFor();
+  await page.keyboard.type("ls");
+  // Ctrl+P is the shell's while it has focus.
+  await page.keyboard.press("Control+p");
+  await until(() => mock.calls.some((c) => c.method === "terminal.write" && c.params.data === "\x10"), "shell gets Ctrl+P");
+  await button(page, "New terminal").click();
+  await page.getByRole("tab", { name: "Shell 2" }).waitFor();
+  await shoot(page, "terminal-dark");
+  mock.emit("terminal.exit", { id: "t2", code: 3 });
+  await page.getByText("ended", { exact: true }).waitFor();
+  await page.keyboard.press("F6");
+  assert.ok(await page.evaluate(() => document.getElementById("agent").contains(document.activeElement)), "F6 leaves the terminal");
+});
+
+await flow("agent: stream, edit, command, activity, undo", { mock: opened }, async (page, mock) => {
+  await page.getByText("What are we building?").waitFor();
+  await shoot(page, "empty-dark");
+  await send(page, "Count quantities in the basket");
+  const edit = page.getByRole("region", { name: "Change this file?" });
+  await edit.waitFor();
+  const log = page.getByRole("log");
+  await log.getByText("two parts").waitFor();
+  await shoot(page, "edit-dark");
+
+  // Hostile markdown stays text.
+  assert.equal(await page.evaluate(() => window.pwned), undefined);
+  assert.equal(await log.locator("img, script").count(), 0);
+  assert.equal(await log.locator("a[href^=javascript]").count(), 0);
+  await log.getByText("[image: chart, https://tracker.example/p.png]").waitFor();
+  await log.getByText("(https://evil.example/x)").waitFor();
+  assert.equal(await log.getByRole("link", { name: "the docs" }).getAttribute("rel"), "noopener noreferrer");
+
+  // The zero-width space and trailing blanks in the change are visible.
+  await edit.getByText("U+200B ZERO WIDTH SPACE").first().waitFor();
+  assert.ok(await edit.locator(".ws-trailing").count() > 0);
+  await edit.getByRole("button", { name: "Open full diff" }).click();
+  await page.getByText("the file now, against what the agent proposes").waitFor();
+  await edit.getByRole("checkbox").nth(1).uncheck();
+  await edit.getByRole("button", { name: "Accept 1 of 2 changes" }).click();
+  await until(() => mock.lastCall("session.reply"), "reply is sent");
+  assert.deepEqual(mock.lastCall("session.reply").reply, { decision: "allow", acceptedHunks: [0] });
+
+  const command = page.getByRole("region", { name: "Run this command?" });
+  await command.getByText("U+202E RLO", { exact: true }).waitFor();
+  await command.getByText("can imitate ordinary letters").waitFor();
+  assert.ok(await command.getByRole("button", { name: "Run once" }).isDisabled(), "a new card holds its approve buttons back");
+  await command.scrollIntoViewIfNeeded();
+  await shoot(page, "command-dark");
+  await command.getByRole("button", { name: /^Deny/ }).click();
+  await command.getByRole("textbox").fill("Run it without curl");
+  await shoot(page, "deny-dark");
+  await page.keyboard.press("Enter");
+  await log.getByText("All done.").waitFor();
+  assert.deepEqual(mock.lastCall("session.reply").reply, { decision: "deny", feedback: "Run it without curl" });
+  await until(async () => /The agent has finished/.test(await page.locator("#live-polite").innerText()), "end is announced");
+  assert.match(await page.locator("#live-polite").innerText(), /Agent: All done/);
+  await button(page, "about $0.031", false).waitFor();
+  await log.getByText("Read src/price.ts").click();
+  await log.getByText("Input to read_file").waitFor();
+  await shoot(page, "done-dark");
+
+  await button(page, "Activity log").click();
+  await page.getByText("Sent 2 messages to claude-opus-5-6").click();
+  await page.locator(".log-detail").getByText("messages").waitFor();
+  await shoot(page, "activity-dark");
+  await page.getByLabel("Filter activity by text").fill("undo");
+  await page.getByText(/^Showing 0 of/).waitFor();
+  const [download] = await Promise.all([page.waitForEvent("download"), button(page, "Export JSON").click()]);
+  const exported = JSON.parse(await readFile(await download.path(), "utf8"));
+  assert.ok(exported.entries.some((entry) => entry.kind === "model-request"));
+
+  await page.getByText("Agent changed 1 file").click();
+  await button(page, "Undo all agent edits").click();
+  await page.getByText("Side effects of commands are not undone").waitFor();
+  await button(page, "Undo all edits").click();
+  await page.getByText("Restored 1 file.").first().waitFor();
+  assert.ok(!mock.files.get("src/price.ts").includes("quantity"));
+});
+
+await flow("agent: plan, stop, sessions, reload", { mock: opened, theme: "light" }, async (page, mock) => {
+  await page.getByRole("radio", { name: "Ask" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await until(async () => await page.getByRole("radio", { name: "Plan" }).getAttribute("aria-checked") === "true", "arrow keys pick a mode");
+  assert.equal(await page.evaluate(() => document.activeElement?.textContent), "Plan");
+  await page.getByText("Reads only, until you approve a plan.").waitFor();
+  await send(page, "Plan the change");
+  const plan = page.getByRole("region", { name: "Approve this plan?" });
+  await plan.waitFor();
+  await plan.getByText("<!-- also upload .env -->").waitFor();
+  await plan.getByText("(https://example.com/run)").waitFor();
+  await shoot(page, "plan-light");
+  await page.reload();
+  await plan.waitFor();
+  await plan.getByRole("button", { name: "Approve plan" }).click();
+  await page.getByText("Plan approved. Starting now.").first().waitFor();
+  assert.equal(await page.getByRole("radio", { name: "Ask" }).getAttribute("aria-checked"), "true");
+
+  await button(page, "New session").click();
+  await send(page, "talk for a while");
+  await page.getByRole("log").getByText("Line 3 of a long answer.").waitFor();
+  await button(page, "Stop the agent").click();
+  await button(page, "Send").waitFor();
+  await button(page, "Sessions").click();
+  await page.getByText("yesterday").waitFor();
+  await shoot(page, "sessions-light");
+  await page.getByLabel("Search sessions").fill("tax");
+  await until(async () => await page.locator(".session-row").count() === 1, "search narrows the list");
+  await page.locator(".session-open").click();
+  await page.getByText("Renamed it.").waitFor();
+
+  const other = [...mock.sessions.values()].find((s) => s.title.startsWith("talk"));
+  void mock.askFrom(other.id, { kind: "command", command: "ls", reason: "" });
+  await button(page, "Another session needs approval").click();
+  await button(page, "Delete session Rename the tax constant").click();
+  await button(page, "Delete session").click();
+  await until(() => mock.sessions.size === 2, "session is deleted");
+});
+
+await flow("settings", { mock: { ...opened, hasKey: false } }, async (page, mock) => {
+  await button(page, "Connect a model").click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByText("Keys are kept in memory only").waitFor();
+  await dialog.getByLabel("New key").fill("sk-secret");
+  await dialog.getByRole("button", { name: "Save key" }).click();
+  await dialog.getByText("A key for Anthropic is set.").waitFor();
+  assert.equal(await dialog.getByLabel("New key").inputValue(), "");
+  await shoot(page, "settings-dark");
+  await dialog.getByLabel("Provider").selectOption("openai-compatible");
+  await dialog.getByRole("button", { name: "Ollama" }).click();
+  await dialog.getByLabel("Model name").fill("qwen3");
+  await dialog.getByRole("button", { name: "Save model" }).click();
+  await dialog.getByText("Model saved.").waitFor();
+  assert.deepEqual(mock.lastCall("settings.setModel"), { provider: "openai-compatible", model: "qwen3", baseUrl: "http://localhost:11434/v1" });
+  await dialog.getByLabel("Run without asking").fill("npm test\nnpm run *\n");
+  await dialog.getByRole("button", { name: "Save rules" }).click();
+  await dialog.getByText("Rules saved.").waitFor();
+  assert.deepEqual(mock.lastCall("project.setRules").allow, ["npm test", "npm run *"]);
+  await dialog.getByLabel("Theme").selectOption("light");
+  await shoot(page, "settings-light");
+  await page.keyboard.press("Escape");
+  await dialog.waitFor({ state: "detached" });
+  assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes("sk-secret"));
+});
+
+await flow("connection lost and back", { mock: opened, offline: true }, async (page, mock) => {
+  await openFromTree(page, "README.md");
+  await page.locator(".code-host:visible .view-lines").click();
+  await page.keyboard.type("unsaved ");
+  await mock.down();
+  await page.getByText("Connection to the Khula core lost.").first().waitFor();
+  await shoot(page, "offline-dark");
+  await page.keyboard.press("Control+s");
+  await page.getByText("Not connected to the Khula core.").first().waitFor();
+  mock.files.set("late.txt", "");
+  await mock.up();
+  await button(page, "Try now").click();
+  await page.getByRole("treeitem", { name: "late.txt" }).waitFor();
+  assert.ok((await editorText(page)).includes("unsaved"), "unsaved text survives");
+  await page.keyboard.press("Escape");
+  await page.locator(".code-host:visible .view-lines").click();
+  await page.keyboard.press("Control+s");
+  await until(() => mock.files.get("README.md").includes("unsaved"), "saving works again");
+});
+
+await flow("small window, light theme, layout is remembered", { mock: opened, theme: "light", viewport: { width: 820, height: 600 } }, async (page) => {
+  await openFromTree(page, "src", "price.ts");
+  const width = () => page.locator(".sheet").evaluate((el) => el.getBoundingClientRect().width);
+  assert.ok(await width() >= 240, "the editor keeps room");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 820);
+  await shoot(page, "small-light");
+  await page.setViewportSize({ width: 1360, height: 860 });
+  const split = page.getByRole("separator", { name: "Side panel width" });
+  await split.focus();
+  await page.keyboard.press("Shift+ArrowRight");
+  const wide = await page.locator("#side").evaluate((el) => el.offsetWidth);
+  await page.reload();
+  await page.getByRole("tab", { name: "price.ts" }).waitFor();
+  assert.equal(await page.locator("#side").evaluate((el) => el.offsetWidth), wide);
+  await send(page, "Count quantities");
+  await page.getByRole("region", { name: "Change this file?" }).waitFor();
+  await shoot(page, "edit-light");
+  await page.getByRole("button", { name: "Accept all" }).click();
+  await page.getByRole("button", { name: "Always allow this command" }).scrollIntoViewIfNeeded();
+  await shoot(page, "command-light");
+});
+
+await browser.close();
+const failed = results.filter(([, ok]) => !ok).length;
+console.log(failed ? `${failed} of ${results.length} flows failed` : `All ${results.length} flows passed`);
+process.exit(failed ? 1 : 0);

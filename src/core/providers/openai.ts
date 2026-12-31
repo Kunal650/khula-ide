@@ -1,0 +1,223 @@
+import { randomUUID } from "node:crypto";
+import OpenAI from "openai";
+import { fromStatus, isOverflowText, publicUrl, redact } from "./errors.ts";
+import {
+  ProviderError,
+  type Message, type ModelProvider, type ModelRequest, type ModelResponse, type StopReason, type ToolCall,
+} from "./types.ts";
+
+type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
+
+const DEFAULT_URL = "https://api.openai.com/v1";
+/** A local model may think for a long time before its first token. */
+const TIMEOUT_MS = 30 * 60_000;
+
+/** Any server that speaks the chat completions protocol, local ones included. */
+export function createOpenAiProvider(opts: {
+  model: string;
+  key: string | undefined;
+  baseUrl?: string;
+}): ModelProvider {
+  const { model, key } = opts;
+  const baseURL = opts.baseUrl?.trim() || DEFAULT_URL;
+  if (!key && baseURL === DEFAULT_URL) {
+    throw new ProviderError(
+      "missing-key",
+      "No API key is set for the OpenAI-compatible provider. Add one in Settings, or set the address of a local server such as Ollama.",
+    );
+  }
+  if (!URL.canParse(baseURL)) {
+    throw new ProviderError("bad-request", "The address of the model server in Settings is not a valid URL.");
+  }
+  const endpoint = publicUrl(baseURL);
+  const client = new OpenAI({
+    // Local servers ignore the key, but the SDK insists on one.
+    apiKey: key || "no-key",
+    adminAPIKey: null,
+    organization: null,
+    project: null,
+    baseURL,
+    timeout: TIMEOUT_MS,
+    logLevel: "off",
+  });
+  return {
+    endpoint,
+    async stream(request) {
+      const progress = { started: false };
+      try {
+        return await run(client, model, request, progress);
+      } catch (error) {
+        throw toProviderError(error, key, endpoint, request.signal, progress.started);
+      }
+    },
+  };
+}
+
+interface PartialCall {
+  id: string;
+  name: string;
+  args: string;
+}
+
+async function run(
+  client: OpenAI, model: string, request: ModelRequest, progress: { started: boolean },
+): Promise<ModelResponse> {
+  const stream = await client.chat.completions.create(
+    {
+      model,
+      messages: toMessages(request.system, request.messages),
+      stream: true,
+      stream_options: { include_usage: true },
+      ...(request.tools.length > 0
+        ? {
+            tools: request.tools.map((tool) => ({
+              type: "function" as const,
+              function: { name: tool.name, description: tool.description, parameters: tool.schema },
+            })),
+          }
+        : {}),
+    },
+    { signal: request.signal },
+  );
+  progress.started = true;
+
+  let text = "";
+  let finish: string | null = null;
+  let servedBy: string | undefined;
+  let usage: ModelResponse["usage"] = null;
+  const calls: PartialCall[] = [];
+  /** Position in `calls` of the call each stream index is filling. */
+  const byIndex = new Map<number, number>();
+
+  for await (const chunk of stream) {
+    if (chunk.model) servedBy = chunk.model;
+    if (chunk.usage) {
+      const cached = chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
+      usage = {
+        inputTokens: Math.max(0, (chunk.usage.prompt_tokens ?? 0) - cached),
+        outputTokens: chunk.usage.completion_tokens ?? 0,
+        cacheReadTokens: cached,
+        cacheWriteTokens: 0,
+      };
+    }
+    const choice = chunk.choices?.[0];
+    if (!choice) continue;
+    if (choice.finish_reason) finish = choice.finish_reason;
+    const delta = choice.delta;
+    if (delta?.content) {
+      text += delta.content;
+      request.onText(delta.content);
+    }
+    for (const part of delta?.tool_calls ?? []) {
+      const index = part.index ?? calls.length;
+      const current = calls[byIndex.get(index) ?? -1];
+      // Some servers give every call index 0; a new id with a name is a new call.
+      const isNew = !current || (part.id && part.function?.name && current.id && part.id !== current.id);
+      const call = isNew ? { id: "", name: "", args: "" } : current;
+      if (isNew) byIndex.set(index, calls.push(call) - 1);
+      if (part.id) call.id = part.id;
+      if (part.function?.name) call.name = part.function.name;
+      const args: unknown = part.function?.arguments;
+      if (typeof args === "string") call.args += args;
+      else if (args) call.args = JSON.stringify(args);
+    }
+  }
+  if (finish === null && calls.length > 0) {
+    throw new ProviderError("retry", "The answer was cut off in the middle of a tool call.");
+  }
+
+  const toolCalls = finishCalls(calls);
+  return {
+    text,
+    toolCalls,
+    stopReason: stopReason(finish, toolCalls.length > 0),
+    ...(finish ? { stopDetail: finish } : {}),
+    usage,
+    costUsd: null,
+    ...(servedBy && servedBy !== model ? { servedBy } : {}),
+  };
+}
+
+function stopReason(finish: string | null, hasCalls: boolean): StopReason {
+  if (finish === "length") return "max-tokens";
+  if (finish === "content_filter") return "refusal";
+  // Several local servers say "stop" even when they ask for tools.
+  return hasCalls ? "tool-use" : "end";
+}
+
+function finishCalls(calls: PartialCall[]): ToolCall[] {
+  const seen = new Set<string>();
+  return calls.map((call) => {
+    // Ids go back to this server and perhaps later to another vendor, which
+    // accept only these characters.
+    let id = call.id.replace(/[^A-Za-z0-9_-]/g, "_");
+    if (!id || seen.has(id)) id = `call_${randomUUID().replaceAll("-", "")}`;
+    seen.add(id);
+    if (!call.args.trim()) return { id, name: call.name, input: {} };
+    try {
+      return { id, name: call.name, input: JSON.parse(call.args) as unknown };
+    } catch {
+      return { id, name: call.name, input: {}, invalid: call.args };
+    }
+  });
+}
+
+function toMessages(system: string, messages: Message[]): ChatMessage[] {
+  const out: ChatMessage[] = [{ role: "system", content: system }];
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      if (!message.text && message.toolCalls.length === 0) continue;
+      out.push({
+        role: "assistant",
+        content: message.text || null,
+        ...(message.toolCalls.length > 0
+          ? {
+              tool_calls: message.toolCalls.map((call) => ({
+                id: call.id,
+                type: "function" as const,
+                function: { name: call.name, arguments: JSON.stringify(call.input ?? {}) },
+              })),
+            }
+          : {}),
+      });
+      continue;
+    }
+    const texts: string[] = [];
+    for (const part of message.parts) {
+      if (part.type === "text") texts.push(part.text);
+      else out.push({ role: "tool", tool_call_id: part.callId, content: part.output || "(no output)" });
+    }
+    if (texts.length === 0) continue;
+    const text = texts.join("\n\n");
+    // Many chat templates fail on two user messages in a row.
+    const last = out.at(-1);
+    if (last?.role === "user") last.content = `${last.content as string}\n\n${text}`;
+    else out.push({ role: "user", content: text });
+  }
+  return out;
+}
+
+function toProviderError(
+  error: unknown, key: string | undefined, endpoint: string, signal: AbortSignal, started: boolean,
+): ProviderError {
+  if (error instanceof ProviderError) return error;
+  if (signal.aborted || error instanceof OpenAI.APIUserAbortError) {
+    return new ProviderError("aborted", "Stopped.");
+  }
+  if (error instanceof OpenAI.APIConnectionError) {
+    if (started) return new ProviderError("retry", `The connection to ${endpoint} was lost during the answer.`);
+    return new ProviderError(
+      "unreachable",
+      `Could not reach the model server at ${endpoint}. Check that it is running and that the address in Settings is right.`,
+    );
+  }
+  if (error instanceof OpenAI.APIError) {
+    if (error.status !== undefined) {
+      return fromStatus({ status: error.status, message: error.message, who: `The model server at ${endpoint}`, key });
+    }
+    const status = isOverflowText(error.message) ? 400 : 500;
+    return fromStatus({ status, message: error.message, who: `The model server at ${endpoint}`, key });
+  }
+  const detail = error instanceof Error ? error.message : String(error);
+  return new ProviderError("retry", `The answer from ${endpoint} was cut off or unreadable: ${redact(detail, [key]).slice(0, 300)}`);
+}

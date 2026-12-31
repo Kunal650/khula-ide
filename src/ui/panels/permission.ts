@@ -1,0 +1,222 @@
+/** Cards that ask before the agent changes a file, runs a command or starts a plan. */
+import type { DiffHunk, PermissionReply, PermissionRequest } from "../../shared/protocol.ts";
+import { fill, h, uid } from "../lib/dom.ts";
+import type { Child } from "../lib/dom.ts";
+import { icon } from "../lib/icons.ts";
+import type { IconName } from "../lib/icons.ts";
+import { renderMarkdown, renderSource } from "../lib/markdown.ts";
+import { concerns } from "../lib/reveal.ts";
+import { exact, label } from "../lib/visible.ts";
+import { reply } from "../session.ts";
+import { openDiff, openFile } from "./editor.ts";
+
+type Of<K extends PermissionRequest["kind"]> = Extract<PermissionRequest, { kind: K }>;
+
+/** A click meant for the card before must not approve this one. */
+const ARM_DELAY_MS = 500;
+/** Longer hunks start folded, and the card says how much is folded. */
+const LINES_SHOWN = 80;
+
+/** Says in words what the reader could miss in the text. */
+function warnings(text: string): HTMLElement | null {
+  const { hidden, lookalikes } = concerns(text);
+  if (!hidden.length && !lookalikes.length) return null;
+  return h("div", { class: "card-warning" }, icon("warn"), h("div", null,
+    hidden.length ? h("p", null, "Contains characters that are normally invisible, marked in the text: ", hidden.slice(0, 8).join(", "), hidden.length > 8 ? ` and ${hidden.length - 8} more` : "", ".") : null,
+    lookalikes.length ? h("p", null, "Contains characters outside plain English text, which can imitate ordinary letters: ", h("bdi", { class: "lookalikes" }, lookalikes.slice(0, 24).join(" ")), ".") : null));
+}
+
+interface CardOptions {
+  request: PermissionRequest;
+  icon: IconName;
+  title: string;
+  body: Child[];
+  /** Buttons that approve something; they are held back for a moment. */
+  approve: HTMLButtonElement[];
+  extra?: Child[];
+  denyLabel: string;
+  denyPlaceholder: string;
+}
+
+function card(options: CardOptions): HTMLElement {
+  const titleId = uid("card");
+  const { request, approve } = options;
+  const feedback = h("textarea", { rows: 2, placeholder: options.denyPlaceholder, "aria-label": options.denyPlaceholder });
+  const deny = h("button", { type: "button", class: "button", onclick: () => {
+    denyBox.hidden = false;
+    deny.hidden = true;
+    feedback.focus({ preventScroll: true });
+    denyBox.scrollIntoView({ block: "nearest" });
+  } }, `${options.denyLabel}\u2026`);
+  const sendDeny = (): void => {
+    const text = feedback.value.trim();
+    void answer(element, request, text ? { decision: "deny", feedback: text } : { decision: "deny" });
+  };
+  feedback.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendDeny(); }
+    if (event.key === "Escape") { denyBox.hidden = true; deny.hidden = false; deny.focus(); }
+  });
+  const denyBox = h("div", { class: "deny-box", hidden: true }, feedback,
+    h("button", { type: "button", class: "button button-small", onclick: sendDeny }, options.denyLabel));
+  const element = h("section", { class: `card card-${request.kind}`, "aria-labelledby": titleId, tabindex: "-1", "data-request": request.id },
+    h("header", null, icon(options.icon), h("h3", { id: titleId }, options.title)),
+    options.body,
+    h("div", { class: "card-actions" }, approve, deny, options.extra),
+    denyBox);
+  for (const button of approve) button.disabled = true;
+  setTimeout(() => {
+    if (element.dataset["sent"]) return;
+    for (const button of approve) button.disabled = false;
+    element.dispatchEvent(new Event("armed"));
+  }, ARM_DELAY_MS);
+  return element;
+}
+
+async function answer(element: HTMLElement, request: PermissionRequest, decision: PermissionReply): Promise<void> {
+  if (element.dataset["sent"]) return;
+  element.dataset["sent"] = "true";
+  const controls = [...element.querySelectorAll<HTMLButtonElement | HTMLInputElement>("button, input, textarea")];
+  const before = controls.map((control) => control.disabled);
+  for (const control of controls) control.disabled = true;
+  if (!(await reply(request.id, decision))) {
+    delete element.dataset["sent"];
+    controls.forEach((control, i) => { control.disabled = before[i] ?? false; });
+  }
+}
+
+const button = (text: string, run: () => void, primary = false): HTMLButtonElement =>
+  h("button", { type: "button", class: `button ${primary ? "button-primary" : ""}`, onclick: run }, text);
+
+function commandCard(request: Of<"command">): HTMLElement {
+  const allow = (decision: "allow" | "allow-always") => () => void answer(element, request, { decision });
+  const lines = request.command.split("\n").length;
+  const element = card({
+    request, icon: "terminal", title: "Run this command?",
+    body: [
+      request.reason ? h("p", { class: "card-reason" }, h("span", null, "The agent\u2019s reason: "), label(request.reason)) : null,
+      lines > 1 ? h("p", { class: "card-reason" }, `${lines} lines, all shown.`) : null,
+      h("pre", { class: "exact command", "aria-label": "Command", tabindex: "0" }, exact(request.command)),
+      warnings(request.command),
+    ],
+    approve: [button("Run once", allow("allow"), true), button("Always allow this command", allow("allow-always"))],
+    denyLabel: "Deny", denyPlaceholder: "What should the agent do instead? (optional)",
+  });
+  return element;
+}
+
+function planCard(request: Of<"plan">): HTMLElement {
+  const text = h("div", { class: "prose plan-text" });
+  const draw = (source: boolean): void =>
+    fill(text, source ? renderSource(request.plan) : renderMarkdown(request.plan, { showAddresses: true, openFile: (path) => void openFile(path) }));
+  draw(false);
+  const sourceButton = h("button", { type: "button", class: "link", "aria-pressed": "false", onclick: () => {
+    const on = sourceButton.getAttribute("aria-pressed") !== "true";
+    sourceButton.setAttribute("aria-pressed", String(on));
+    draw(on);
+  } }, "Show exact text");
+  const element = card({
+    request, icon: "log", title: "Approve this plan?",
+    body: [text, warnings(request.plan)],
+    approve: [button("Approve plan", () => void answer(element, request, { decision: "allow" }), true)],
+    extra: [sourceButton],
+    denyLabel: "Revise", denyPlaceholder: "What should change in the plan?",
+  });
+  return element;
+}
+
+function hunkLines(hunk: DiffHunk): HTMLElement[] {
+  let oldLine = hunk.oldStart;
+  let newLine = hunk.newStart;
+  return hunk.lines.map((line) => {
+    const sign = line[0] ?? " ";
+    const kind = { "+": "added", "-": "removed", "\\": "meta" }[sign] ?? "same";
+    const row = h("div", { class: `diff-line diff-${kind}` },
+      h("span", { class: "gutter", "aria-hidden": "true" }, sign === "+" || sign === "\\" ? "" : oldLine),
+      h("span", { class: "gutter", "aria-hidden": "true" }, sign === "-" || sign === "\\" ? "" : newLine),
+      h("span", { class: "sign" }, sign === " " ? "\u00a0" : sign),
+      h("code", null, exact(line.slice(1))));
+    if (sign === "-" || sign === " ") oldLine++;
+    if (sign === "+" || sign === " ") newLine++;
+    return row;
+  });
+}
+
+function editCard(request: Of<"edit">): HTMLElement {
+  const { hunks, path } = request;
+  const accepted = new Set(hunks.map((hunk) => hunk.index));
+  const folded = new Map<number, number>();
+  const count = (sign: string): number => hunks.reduce((n, hunk) => n + hunk.lines.filter((line) => line.startsWith(sign)).length, 0);
+  const foldNote = h("p", { class: "fold-note", role: "status" });
+  const updateFold = (): void => {
+    const total = [...folded.values()].reduce((a, b) => a + b, 0);
+    foldNote.hidden = total === 0;
+    foldNote.textContent = `${total} changed or nearby lines are folded above. Accepting includes them.`;
+  };
+
+  const hunkView = (hunk: DiffHunk): HTMLElement => {
+    const lines = hunkLines(hunk);
+    const text = h("div", { class: "diff" }, lines.slice(0, LINES_SHOWN));
+    let more: HTMLElement | null = null;
+    if (lines.length > LINES_SHOWN) {
+      folded.set(hunk.index, lines.length - LINES_SHOWN);
+      more = h("button", { type: "button", class: "link diff-more", onclick: () => {
+        text.append(...lines.slice(LINES_SHOWN));
+        folded.delete(hunk.index);
+        more?.remove();
+        updateFold();
+      } }, `Show ${lines.length - LINES_SHOWN} more lines`);
+    }
+    const last = hunk.newStart + Math.max(0, hunk.newLines - 1);
+    const where = hunk.newLines > 1 ? `Lines ${hunk.newStart}\u2013${last}` : `Line ${hunk.newStart}`;
+    return h("div", { class: "hunk" },
+      hunks.length > 1 ? h("label", { class: "hunk-head" }, h("input", { type: "checkbox", checked: true, onchange: (event) => {
+        if ((event.target as HTMLInputElement).checked) accepted.add(hunk.index); else accepted.delete(hunk.index);
+        updateButtons();
+      } }), where) : h("div", { class: "hunk-head" }, where),
+      text, more);
+  };
+
+  const acceptAll = button("Accept all", () => void answer(element, request, { decision: "allow" }), true);
+  const acceptSome = button("", () => void answer(element, request, {
+    decision: "allow", acceptedHunks: [...accepted].sort((a, b) => a - b),
+  }));
+  const updateButtons = (): void => {
+    acceptSome.hidden = accepted.size === hunks.length || hunks.length < 2;
+    acceptSome.disabled = accepted.size === 0 || !armed;
+    acceptSome.textContent = `Accept ${accepted.size} of ${hunks.length} changes`;
+    // Only one button is the obvious one: whichever matches the checkboxes.
+    acceptAll.hidden = !acceptSome.hidden;
+    acceptSome.classList.toggle("button-primary", !acceptSome.hidden);
+  };
+  let armed = false;
+  const views = hunks.map(hunkView);
+  updateFold();
+  const element = card({
+    request, icon: "edit", title: request.isNewFile ? "Create this file?" : "Change this file?",
+    body: [
+      h("p", { class: "card-path" }, h("code", null, label(path)),
+        h("span", { class: "plus" }, `+${count("+")}`), h("span", { class: "minus" }, `\u2212${count("-")}`),
+        h("button", { type: "button", class: "link", onclick: () => void openDiff({
+          key: `request:${request.id}`, path, title: `${path.slice(path.lastIndexOf("/") + 1)} (proposed)`,
+          note: "the file now, against what the agent proposes",
+          source: async () => ({ before: request.before, after: request.after }),
+        }) }, "Open full diff")),
+      hunks.length ? views : h("p", { class: "card-reason" }, "The file will be empty."),
+      foldNote,
+      warnings(path + hunks.flatMap((hunk) => hunk.lines.filter((line) => line.startsWith("+")).map((line) => line.slice(1))).join("\n")),
+    ],
+    approve: [acceptAll, acceptSome],
+    denyLabel: "Reject", denyPlaceholder: "What should the agent do instead? (optional)",
+  });
+  element.addEventListener("armed", () => { armed = true; updateButtons(); });
+  updateButtons();
+  return element;
+}
+
+export function permissionCard(request: PermissionRequest): HTMLElement {
+  switch (request.kind) {
+    case "command": return commandCard(request);
+    case "plan": return planCard(request);
+    case "edit": return editCard(request);
+  }
+}
