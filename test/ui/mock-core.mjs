@@ -234,6 +234,12 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       s.processes = [{ id: "p1", command: "npm run dev", startedAt: now() }];
       started("done", "Listening on http://localhost:5173\n\nProcess p1 is running.");
       await say(s, "The server runs.");
+    } else if (/helpers/.test(text)) {
+      const item = { type: "tool", id: randomUUID(), name: "ask_helpers", title: "Ask helpers: Prices; Tests", input: { tasks: [] }, status: "running", at: now() };
+      put(s, { ...item, output: "Prices: Read src/price.ts\nTests: Search for \"<b>total</b>\"" });
+      while (s.running && !s.helpersDone) await sleep(20);
+      put(s, { ...item, status: "done", output: "## Prices\nThey are added up in src/price.ts:3.\n\n## Tests\nNone." });
+      await say(s, "Both have reported.");
     } else if (/web/.test(text)) {
       const page = tool(s, "read_web_page", "Read https://docs.example.com/guide", { url: "https://docs.example.com/guide" });
       const go = await ask(s, { kind: "web", url: "https://docs.example.com/guide?q=a\u200b", host: "docs.example.com", reason: "Learn the <b>API</b>" });

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Khula in the terminal. It is part of the app, in the folder "resources/bin".
+here=$(dirname "$(readlink -f "$0")")
+case "$(uname)" in
+  Darwin) app="$here/../../MacOS/Khula" ;;
+  *) app="$here/../../khula-ide" ;;
+esac
+ELECTRON_RUN_AS_NODE=1 exec "$app" "$here/../app.asar.unpacked/dist/core/cli.js" "$@"

@@ -5,7 +5,7 @@ import type { Child } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
 import type { IconName } from "../lib/icons.ts";
 import { renderMarkdown, renderSource } from "../lib/markdown.ts";
-import { concerns } from "../lib/reveal.ts";
+import { concerns } from "../../shared/reveal.ts";
 import { exact, label } from "../lib/visible.ts";
 import { reply } from "../session.ts";
 import { openDiff, openFile } from "./editor.ts";

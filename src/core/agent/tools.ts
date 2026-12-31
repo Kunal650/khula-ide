@@ -9,6 +9,7 @@ import { MAX_TIMEOUT_S, DEFAULT_TIMEOUT_S } from "./command.ts";
 
 const MAX_OUTPUT = 60_000;
 const MAX_LINE = 2_000;
+const MAX_HELPERS = 4;
 
 const filePath = z.string().min(1).describe("Path relative to the project folder, with forward slashes");
 
@@ -54,6 +55,12 @@ const SCHEMAS = {
     reason: z.string().describe("One short sentence for the person who approves it: what you look for there"),
     start: z.number().int().min(0).optional().describe("Where to go on in a long page: the number that the last reading gave"),
   }),
+  ask_helpers: z.object({
+    tasks: z.array(z.object({
+      title: z.string().min(1).max(80).describe("A few words for the person, who follows along"),
+      task: z.string().min(1).max(20_000).describe("All that the helper must know: the question, where to look and what to report. It sees nothing of this conversation"),
+    })).min(1).max(MAX_HELPERS),
+  }),
   use_skill: z.object({
     name: z.string().min(1).describe("Name of the skill, as listed"),
     file: z.string().min(1).optional().describe("Another file of the skill, relative to its folder. Left out: its instructions"),
@@ -76,6 +83,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   stop_process: "Stop a process that you started, with everything it started.",
   check_file: "List the errors that the editor's language support finds in one TypeScript, JavaScript or Python file. Runs no command. Useful for the files that use something you changed.",
   read_web_page: "Read one page on the internet as text, such as the documentation of a library. Asks the person, who sees the address. It cannot sign in, fill in a form, run scripts or reach this computer or its network. Never put anything from the project or the conversation into the address, except public names such as that of a library.",
+  ask_helpers: `Give up to ${MAX_HELPERS} helpers a task each. They work at the same time, each in a conversation of its own, and you get their reports. A helper can only read: files, searches and check_file. Use it for separate questions that each need much reading, such as how two parts of a large project work. For one file or a quick search, look yourself: every helper costs model requests.`,
   use_skill: "Read the instructions of one of the listed skills, or another file of it.",
   propose_plan: "In plan mode, present the plan for approval. If it is approved, editing becomes possible.",
 };
@@ -108,6 +116,9 @@ export function parseTool(name: string, input: unknown): ToolInput {
   return { name, input: parsed.data } as ToolInput;
 }
 
+const titles = (tasks: unknown): string => (Array.isArray(tasks) ? tasks : [])
+  .map((task: unknown) => String((task as { title?: unknown } | null)?.title ?? "")).filter(Boolean).join("; ");
+
 /** One line for people. Works on unchecked input too. */
 export function toolTitle(name: string, input: unknown): string {
   const raw = (input ?? {}) as Record<string, unknown>;
@@ -126,6 +137,7 @@ export function toolTitle(name: string, input: unknown): string {
     check_file: `Check ${field("path")}`,
     read_web_page: `Read ${field("url")}`,
     use_skill: `Use the skill ${field("name")}${field("file") ? `: ${field("file")}` : ""}`,
+    ask_helpers: `Ask helpers: ${titles(raw.tasks)}`,
     propose_plan: "Propose a plan",
   }[name] ?? `Unknown tool ${name}`;
   const line = title.replace(/\s+/g, " ").trim();

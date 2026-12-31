@@ -1,6 +1,7 @@
 import { statSync } from "node:fs";
 import path from "node:path";
 import { app, type BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, Notification } from "electron";
+import type { HeadlessMessage } from "../cli/core.ts";
 import { defaultDataDir } from "../core/state.ts";
 import { APP_NAME } from "../shared/protocol.ts";
 import { CoreProcess } from "./core-process.ts";
@@ -53,7 +54,7 @@ function load(): void {
 }
 
 async function offerRestart(): Promise<void> {
-  if (!window) return;
+  if (!window) return; // Also without a window at all, where the terminal says it.
   const { response } = await dialog.showMessageBox(window, {
     type: "error",
     message: `${APP_NAME}'s core process stopped unexpectedly.`,
@@ -126,7 +127,24 @@ async function start(): Promise<void> {
   load();
 }
 
-if (app.requestSingleInstanceLock()) {
+/** For "khula run" in a terminal: the core with the stored keys, and no window. Ends with the program that asked. */
+async function headless(): Promise<void> {
+  const tell = (message: HeadlessMessage): void => void process.send?.(message);
+  process.on("disconnect", () => void core.stop().finally(() => app.exit(0)));
+  try {
+    app.dock?.hide();
+    await app.whenReady();
+    const { origin, token } = await core.start();
+    tell({ type: "ready", origin, token });
+  } catch (error) {
+    tell({ type: "failed", message: error instanceof Error ? error.message : String(error) });
+    app.exit(1);
+  }
+}
+
+if (process.argv.includes("--khula-headless") && process.send) {
+  void headless();
+} else if (app.requestSingleInstanceLock()) {
   app.on("second-instance", () => {
     if (window?.isMinimized()) window.restore();
     window?.focus();

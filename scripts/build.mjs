@@ -42,7 +42,8 @@ async function core() {
   const { metafile } = await bundle({
     ...common,
     metafile: true,
-    entryPoints: { main: "src/core/main.ts", "search-worker": "src/core/workspace/search-worker.ts" },
+    define: { KHULA_VERSION: JSON.stringify(JSON.parse(await readFile(`${root}/package.json`, "utf8")).version) },
+    entryPoints: { main: "src/core/main.ts", "search-worker": "src/core/workspace/search-worker.ts", cli: "src/cli/main.ts" },
     outdir: "dist/core",
     format: "esm",
     // Some dependencies are CommonJS and call require() for Node's own modules.

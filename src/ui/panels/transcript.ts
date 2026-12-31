@@ -45,7 +45,7 @@ function messageElement(item: Extract<TranscriptItem, { type: "assistant" }>): H
 }
 
 function toolElement(item: ToolItem, previous?: HTMLElement): HTMLElement {
-  const wasOpen = previous instanceof HTMLDetailsElement && previous.open;
+  const wasOpen = (previous instanceof HTMLDetailsElement ? previous : previous?.querySelector("details"))?.open ?? false;
   const detail = h("div", { class: "tool-detail" });
   const draw = (): void => {
     if (detail.firstChild) return;
@@ -54,13 +54,16 @@ function toolElement(item: ToolItem, previous?: HTMLElement): HTMLElement {
       h("h4", null, `Input to ${item.name}`), h("pre", { tabindex: "0" }, label(input)),
       h("h4", null, "Output"), h("pre", { tabindex: "0" }, item.output ? label(item.output) : item.status === "running" ? "Waiting for output\u2026" : "No output."));
   };
+  // What helpers are doing is of interest while they do it, and not much after that.
+  const steps = item.name === "ask_helpers" && item.status === "running" && item.output
+    ? h("ul", { class: "tool-steps", "aria-label": "What the helpers do" }, item.output.split("\n").map((step) => h("li", null, label(step)))) : null;
   const row = h("details", { class: `tool tool-${item.status}`, open: wasOpen },
     h("summary", null, h("span", { class: "tool-dot", "aria-hidden": "true" }),
       h("span", { class: "tool-title" }, label(item.title)), h("span", { class: "tool-status" }, statusText(item))),
     detail);
   row.addEventListener("toggle", () => { if (row.open) draw(); });
   if (wasOpen) draw();
-  return row;
+  return steps ? h("div", null, row, steps) : row;
 }
 
 /** The whole text is there, since all of it went to the model. */

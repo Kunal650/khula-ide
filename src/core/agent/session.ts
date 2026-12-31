@@ -21,8 +21,9 @@ import { Processes } from "./processes.ts";
 import { type ActionHost, type Outcome, type Question, describeProcess, editFile, executeCommand, startProcess, readForModel, readWeb, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
+import { type HelperTool, helperToolSpecs, runHelper } from "./helpers.ts";
 import { findSkills, type Skill, skillText } from "./skills.ts";
-import { continuation, modeNote, note, skillNote, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
+import { continuation, helperPrompt, modeNote, note, skillNote, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
 import { isSecretFile } from "../../shared/secret-files.ts";
 import { ActivityLog, type Checkpoint, closeToolCalls, type SessionData, sessionDir, writeAtomic } from "./store.ts";
 import { parseTool, runReadTool, type ToolInput, toolSpecs, toolTitle } from "./tools.ts";
@@ -598,16 +599,7 @@ export class AgentSession {
 
     this.#lastRawKey = rawKey;
     const { usage } = response;
-    const total = data.usage;
-    if (usage) {
-      total.inputTokens += usage.inputTokens;
-      total.outputTokens += usage.outputTokens;
-      total.cacheReadTokens += usage.cacheReadTokens;
-      total.cacheWriteTokens += usage.cacheWriteTokens;
-    }
-    total.estimatedCostUsd = total.estimatedCostUsd === null || response.costUsd === null
-      ? null
-      : total.estimatedCostUsd + response.costUsd;
+    this.#count(response);
     data.lastInputTokens = usage
       ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
       : Math.ceil((system.length + JSON.stringify(kept).length) / 4);
@@ -619,6 +611,106 @@ export class AgentSession {
       throw new ProviderError("overflow", "The conversation is too long for this model.");
     }
     return response;
+  }
+
+  #count({ usage, costUsd }: ModelResponse): void {
+    const total = this.data.usage;
+    if (usage) {
+      total.inputTokens += usage.inputTokens;
+      total.outputTokens += usage.outputTokens;
+      total.cacheReadTokens += usage.cacheReadTokens;
+      total.cacheWriteTokens += usage.cacheWriteTokens;
+    }
+    total.estimatedCostUsd = total.estimatedCostUsd === null || costUsd === null ? null : total.estimatedCostUsd + costUsd;
+  }
+
+  /** Several at a time, each with its own conversation. Only their reports come into this one. */
+  async #askHelpers({ tasks }: Extract<ToolInput, { name: "ask_helpers" }>["input"], item: ToolItem, signal: AbortSignal): Promise<Outcome> {
+    const steps = tasks.map(() => "Starting");
+    const show = (): void => {
+      item.output = tasks.map(({ title }, i) => `${title}: ${steps[i]}`).join("\n");
+      this.#emitItem(item);
+    };
+    show();
+    const reports = await Promise.all(tasks.map(async ({ title, task }, i) => {
+      const step = (text: string): void => {
+        if (signal.aborted) return;
+        steps[i] = text;
+        show();
+      };
+      const report = await this.#runHelper(title, task, step, signal).catch((error: unknown) => {
+        signal.throwIfAborted();
+        return { ok: false, text: this.#redact(errorText(error)) };
+      });
+      step(report.ok ? "Finished" : "Failed");
+      return report;
+    }));
+    return {
+      status: reports.some(({ ok }) => ok) ? "done" : "error",
+      output: reports.map(({ ok, text }, i) => `## ${tasks[i]!.title}${ok ? "" : " (failed)"}\n${text}`).join("\n\n"),
+    };
+  }
+
+  #runHelper(title: string, task: string, step: (text: string) => void, signal: AbortSignal): ReturnType<typeof runHelper> {
+    const { data } = this;
+    // One model for all of it: what a vendor adds to its answers is valid only there.
+    const config = this.#deps.getModel();
+    const provider = this.#providerFactory(config, this.#deps.secrets.get(config));
+    const system = helperPrompt({ projectName: this.#project().name, platform: process.platform });
+    const tools = helperToolSpecs();
+    const helper = `Helper "${title}"`;
+    let tokens = 0;
+    let files: string[] = [];
+    const host: ActionHost = {
+      ...this.#host(signal),
+      // Fails closed: nothing that needs a yes is open to a helper.
+      ask: () => Promise.reject(new CoreError("failed", "This needs the person's yes, for example because the file may hold passwords or keys. A helper cannot ask for it. Leave it out, and say so in your report.")),
+    };
+    return runHelper({
+      signal,
+      isFull: () => tokens > (config.contextLimit || DEFAULT_CONTEXT_LIMIT) * 0.8,
+      mustStop: () => {
+        const { spendUsd: limit } = this.#deps.getLimits();
+        const spent = data.usage.estimatedCostUsd;
+        return limit !== null && spent !== null && spent >= Math.max(limit, data.spendingAllowed) ? "Stopped, because the session has reached the person's spending limit." : null;
+      },
+      onStep: async ({ name, input }) => {
+        const what = toolTitle(name, input);
+        step(what);
+        await this.#record("tool", `${helper}: ${what}`, { helper: title, name, input });
+      },
+      read: async (tool) => {
+        const { status, output, files: read = [] } = await abortable(this.#readForHelper(host, tool), signal);
+        files.push(...read);
+        return { output, isError: status !== "done" };
+      },
+      request: async (messages) => {
+        const sent = [...new Set(files)];
+        files = [];
+        await this.#record("model-request", `${helper}: sent ${messages.length} message(s) to ${config.model}`, {
+          helper: title, provider: config.provider, model: config.model, baseUrl: publicUrl(provider.endpoint), purpose: "helper", messages: messages.length, files: sent,
+        });
+        const started = performance.now();
+        const response = await abortable(provider.stream({ system, messages, tools, signal, onText: () => {}, onRetry: () => {} }), signal);
+        this.#count(response);
+        const { usage, stopReason, costUsd } = response;
+        tokens = usage ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens : Math.ceil(JSON.stringify(messages).length / 4);
+        await this.#record("model-response", `${helper}: ${config.model} answered in ${duration((performance.now() - started) / 1000)} (${stopReason})`, {
+          helper: title, usage, costUsd, stopReason, toolCalls: response.toolCalls.map((c) => c.name),
+        });
+        this.#emitStatus();
+        if (stopReason === "overflow") throw new ProviderError("overflow", "The conversation is too long for this model.");
+        return response;
+      },
+    }, task);
+  }
+
+  async #readForHelper(host: ActionHost, tool: HelperTool): Promise<Outcome & { files?: string[] }> {
+    switch (tool.name) {
+      case "read_file": return readForModel(host, tool);
+      case "check_file": return checkNow(host, tool.input.path);
+      default: return { status: "done", ...await runReadTool(tool, this.#workspace()) };
+    }
   }
 
   async #systemText(): Promise<string> {
@@ -793,6 +885,11 @@ export class AgentSession {
       case "read_web_page": {
         const outcome = await abortable(readWeb(this.#host(signal), this.#pages, tool), signal);
         if (outcome.status === "done") this.data.newCommands.push(`(web page ${this.#redact(tool.input.url)})`);
+        return outcome;
+      }
+      case "ask_helpers": {
+        const outcome = await this.#askHelpers(tool.input, item, signal);
+        this.data.newCommands.push(`(reports of ${tool.input.tasks.length} helper${tool.input.tasks.length === 1 ? "" : "s"})`);
         return outcome;
       }
       case "use_skill": {

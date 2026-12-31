@@ -1,5 +1,5 @@
 import { describe as group, expect, test } from "vitest";
-import { concerns, describe, proseSegments, segments } from "../../src/ui/lib/reveal.ts";
+import { concerns, describe, proseSegments, segments } from "../../src/shared/reveal.ts";
 
 group("segments", () => {
   test("keeps every character", () => {

@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_NAME, CoreError } from "../shared/protocol.ts";
+import type { HeadlessMessage } from "../cli/core.ts";
 import { createAgentService } from "./agent/index.ts";
 import { ClientHub } from "./clients.ts";
 import { Core } from "./core.ts";
@@ -30,7 +31,10 @@ function readPort(value: string | undefined): number {
 
 async function main(): Promise<void> {
   const parent = connectParent();
-  const args = parent ? [] : process.argv.slice(2);
+  // Started by "khula run", which gets the address over a private channel and ends the core by closing it.
+  const headless = !parent && process.argv[2] === "--headless" && process.send !== undefined;
+  if (headless) delete process.env.ELECTRON_RUN_AS_NODE; // Meant for this process, not for the agent's commands.
+  const args = parent || headless ? [] : process.argv.slice(2);
   if (args.includes("--help") || args.includes("-h")) return console.log(USAGE);
   if (args.length > 1 || args[0]?.startsWith("-")) throw new CoreError("bad-request", USAGE);
 
@@ -65,7 +69,9 @@ async function main(): Promise<void> {
     await Promise.allSettled([core.shutdown(), server?.close()]);
     process.exit(code);
   };
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => void stop(0));
+  // On Windows, Ctrl+C in a terminal reaches this process too. The program that started it decides.
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, () => { if (!headless || signal !== "SIGINT") void stop(0); });
+  if (headless) process.on("disconnect", () => void stop(0));
   if (parent) parent.onShutdown = () => void stop(0);
   const log = (what: string, error: unknown) =>
     console.error(`${what}: ${keys.redact(error instanceof Error ? error.stack ?? error.message : String(error))}`);
@@ -95,6 +101,8 @@ async function main(): Promise<void> {
   if (parent) {
     const { origin, port: used, token, url } = server;
     parent.send({ type: "ready", origin, port: used, token, url });
+  } else if (headless) {
+    process.send?.({ type: "ready", origin: server.origin, token: server.token } satisfies HeadlessMessage);
   } else {
     console.log(`${APP_NAME} is running. Open this address in your browser:\n\n  ${server.url}\n\nIt contains a password for this session, so do not share it. Press Ctrl+C to stop.`);
   }

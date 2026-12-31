@@ -2,7 +2,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { CoreError, type Method, type Methods, type ProjectInfo, type Settings } from "../shared/protocol.ts";
 import { findSkills } from "./agent/skills.ts";
-import { childEnv } from "./child-env.ts";
+import { childEnv, terminalEnv } from "./child-env.ts";
 import type { Client, ClientHub } from "./clients.ts";
 import type { AgentDeps, AgentService } from "./interfaces.ts";
 import { applyToFiles, planFiles } from "./workspace/edits.ts";
@@ -43,7 +43,7 @@ type Handlers = {
 /** Everything a client can ask for, independent of how the request arrived. */
 export class Core {
   readonly #options: CoreOptions;
-  readonly #terminals = new Terminals(childEnv);
+  readonly #terminals = new Terminals(terminalEnv);
   readonly #agent: AgentService;
   readonly #personalSkills: readonly string[];
   readonly #mcp: McpService;

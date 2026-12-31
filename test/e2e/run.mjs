@@ -1,8 +1,8 @@
 /**
  * The whole product, with only the model replaced: the built core and window
  * fix a real bug in a real folder.
- *   npm run test:e2e                      browser and desktop, side by side
- *   node test/e2e/run.mjs browser|desktop one of them
+ *   npm run test:e2e                               all of them, side by side
+ *   node test/e2e/run.mjs browser|desktop|terminal some of them
  * KHULA_APP=release/linux-unpacked/khula-ide tests a packaged app instead.
  * Desktop needs a display (xvfb-run on a server). KHULA_SHOTS keeps screenshots.
  */
@@ -15,6 +15,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { _electron, chromium } from "playwright-core";
 import { BROKEN, FIXED, startModel } from "./model-server.mjs";
+import { runTerminal } from "./terminal.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const shots = process.env.KHULA_SHOTS;
@@ -195,8 +196,8 @@ async function run(target) {
   await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
-const targets = process.argv[2] ? [process.argv[2]] : ["browser", "desktop"];
-const results = await Promise.allSettled(targets.map(run));
+const targets = process.argv[2] ? process.argv.slice(2) : ["browser", "desktop", "terminal"];
+const results = await Promise.allSettled(targets.map((target) => (target === "terminal" ? runTerminal(root) : run(target))));
 results.forEach((result, i) => {
   console.log(`${result.status === "fulfilled" ? "ok  " : "FAIL"} ${targets[i]}`);
   if (result.status === "rejected") console.error(result.reason);

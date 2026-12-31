@@ -48,9 +48,9 @@ jobs:
           export KHULA_APP="$PWD/$APP"
           if [ "$RUNNER_OS" = Linux ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-            xvfb-run -a node test/e2e/run.mjs desktop
+            xvfb-run -a node test/e2e/run.mjs desktop terminal
           else
-            node test/e2e/run.mjs desktop
+            node test/e2e/run.mjs desktop terminal
           fi
       - uses: actions/upload-artifact@v7
         if: failure()

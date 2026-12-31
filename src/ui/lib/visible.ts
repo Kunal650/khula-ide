@@ -1,6 +1,6 @@
-/** Draws untrusted text so that nothing in it stays unseen. See reveal.ts. */
+/** Draws untrusted text so that nothing in it stays unseen. See shared/reveal.ts. */
 import { h } from "./dom.ts";
-import { proseSegments, segments } from "./reveal.ts";
+import { proseSegments, segments } from "../../shared/reveal.ts";
 
 function badge(label: string): HTMLElement {
   return h("span", { class: "hidden-char", title: "A character you would not normally see" }, label);
