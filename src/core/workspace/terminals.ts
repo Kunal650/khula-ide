@@ -12,6 +12,8 @@ interface Terminal {
   pty: IPty;
   output: string[];
   timer: NodeJS.Timeout | null;
+  /** On Windows, ending a terminal twice or resizing it afterwards crashes node-pty, and the core with it. */
+  ending: boolean;
 }
 
 export function userShell(env: NodeJS.ProcessEnv): { file: string; args: string[] } {
@@ -50,7 +52,7 @@ export class Terminals {
     } catch {
       throw new CoreError("failed", `The shell ${file} could not be started.`);
     }
-    const terminal: Terminal = { id: randomUUID(), owner, pty, output: [], timer: null };
+    const terminal: Terminal = { id: randomUUID(), owner, pty, output: [], timer: null, ending: false };
     this.#open.set(terminal.id, terminal);
     pty.onData((data) => {
       terminal.output.push(data);
@@ -89,11 +91,13 @@ export class Terminals {
 
   #get(owner: Client, id: string): Terminal {
     const terminal = this.#open.get(id);
-    if (!terminal || terminal.owner !== owner) throw new CoreError("not-found", "This terminal is closed.");
+    if (!terminal || terminal.owner !== owner || terminal.ending) throw new CoreError("not-found", "This terminal is closed.");
     return terminal;
   }
 
   #kill(terminal: Terminal): void {
+    if (terminal.ending) return;
+    terminal.ending = true;
     try {
       // onExit reports the end to the client. A paused one would never get there.
       terminal.pty.resume();
