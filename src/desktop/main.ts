@@ -6,6 +6,7 @@ import { APP_NAME } from "../shared/protocol.ts";
 import { CoreProcess } from "./core-process.ts";
 import { KeyFile } from "./keys.ts";
 import { setMenu } from "./menu.ts";
+import { Updater } from "./update.ts";
 import { createWindow } from "./window.ts";
 
 app.setName(APP_NAME);
@@ -109,6 +110,12 @@ ipcMain.handle("khula:pick-folder", async (event): Promise<string | null> => {
   return result.canceled ? null : result.filePaths[0] ?? null;
 });
 
+const updater = new Updater(path.join(userData, "updates"));
+ipcMain.handle("khula:version", (event) => { ownWindow(event); return app.getVersion(); });
+ipcMain.handle("khula:update-check", (event) => { ownWindow(event); return updater.check(); });
+// Takes nothing from the page: what is installed is what the check has found.
+ipcMain.handle("khula:update-install", (event) => updater.install(ownWindow(event)));
+
 async function start(): Promise<void> {
   await app.whenReady();
   setMenu(load);
@@ -131,6 +138,7 @@ if (app.requestSingleInstanceLock()) {
     event.preventDefault();
     void core.stop().then(() => {
       stopped = true;
+      updater.quitting();
       app.quit();
     });
   });

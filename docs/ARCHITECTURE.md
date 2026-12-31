@@ -31,6 +31,12 @@ other clients, such as a command line, can use the same agent later.
 The session is saved after every message. When it nears the context limit, the
 model summarises it and continues from the summary; the full transcript stays.
 
+What the agent starts with `start_process` belongs to the session (`agent/processes.ts`) and goes through the same
+checks as a command. Deleting the session, withdrawing trust, opening another folder and closing Khula end it.
+
+The desktop shell finds updates (`desktop/release.ts`): it reads the list of releases from GitHub, takes only version
+numbers and sizes from it, builds the addresses itself, and compares the file with `SHA256SUMS.txt`.
+
 Attached images are made smaller in the window and kept as files of the session (`agent/images.ts`). If a
 model server refuses them, the agent goes on without them and says so.
 

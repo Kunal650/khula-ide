@@ -121,3 +121,16 @@ dialog::backdrop { background: rgb(10 14 11 / 50%); }
 .change-row del { color: var(--removed); background: color-mix(in srgb, var(--removed) 14%, transparent); }
 .change-row ins { color: var(--added); background: color-mix(in srgb, var(--added) 14%, transparent); text-decoration: none; }
 .change-file input { flex: none; margin: 0; }
+
+/* First steps */
+.welcome-model { display: grid; gap: 10px; margin-bottom: 22px; }
+.welcome-model[hidden] { display: none; }
+.welcome-model h2 { font-size: 16px; font-weight: 600; }
+.welcome-model h2:last-child { margin-top: 14px; }
+.setup, .setup-details, .setup-details form { display: grid; gap: 12px; }
+.setup-details:empty { display: none; }
+.setup-pick { display: flex; gap: 8px; align-items: end; }
+.setup-pick[hidden] { display: none; }
+.setup-pick .field { flex: 1; }
+.chip[aria-pressed="true"] { border-color: var(--accent); color: var(--ink); background: var(--hover); }
+.sample { font-size: 13px; }

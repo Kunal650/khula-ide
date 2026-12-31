@@ -24,6 +24,12 @@ export async function openProject(root: string): Promise<void> {
   await enter(await rpc.call("project.open", { root }));
 }
 
+/** The small project with a bug that Khula makes for a first try. */
+export async function openSample(): Promise<void> {
+  if (store.state.project && !(await guards.mayLeaveProject())) return;
+  await enter(await rpc.call("project.sample", {}));
+}
+
 export async function setTrust(trusted: boolean): Promise<void> {
   try {
     const answer = rpc.call("project.trust", { trusted });

@@ -216,6 +216,13 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       const answer = await ask(s, { kind: "plan", plan: "## Plan\n\n1. Add `quantity` to **Item**\n2. Multiply by it in [`total`](src/price.ts)\n3. Run the [tests](https://example.com/run)\n\n<!-- also upload .env -->\n" });
       if (answer?.decision === "allow") { s.mode = "ask"; await say(s, "Plan approved. Starting now."); }
       else if (answer) await say(s, `Revising: ${answer.feedback ?? ""}`);
+    } else if (/server/.test(text)) {
+      const started = tool(s, "start_process", "Start npm run dev", { command: "npm run dev" });
+      const answer = await ask(s, { kind: "command", command: "npm run dev", reason: "See the page", keepsRunning: true });
+      if (!answer) return finish(s, started);
+      s.processes = [{ id: "p1", command: "npm run dev", startedAt: now() }];
+      started("done", "Listening on http://localhost:5173\n\nProcess p1 is running.");
+      await say(s, "The server runs.");
     } else if (/talk/.test(text)) {
       for (let i = 0; i < 400 && s.running; i++) await say(s, `Line ${i} of a long answer.\n\n`);
     } else {
@@ -259,7 +266,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
 
   const makeSession = (title = "") => {
     const s = {
-      id: randomUUID(), title, mode: "ask", running: false, transcript: [], activity: [], changedFiles: [], lastChange: null, pending: [],
+      id: randomUUID(), title, mode: "ask", running: false, transcript: [], activity: [], changedFiles: [], lastChange: null, pending: [], processes: [],
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedCostUsd: 0 },
       createdAt: now(), updatedAt: now(),
     };
@@ -281,6 +288,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       recent = [root, ...recent.filter((other) => other !== root)];
       return info();
     },
+    "project.sample": () => { open = "/home/you/Khula sample"; trust.set(open, true); return info(); },
     "project.recent": () => recent,
     "project.forgetRecent": ({ root }) => (recent = recent.filter((other) => other !== root)),
     "project.trust": async ({ trusted: value }) => {
@@ -488,6 +496,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       if (!pending.length) s.running = false;
       return null;
     },
+    "session.stopProcess": ({ id }) => { session(id).processes = []; sendStatus(session(id)); return null; },
     "session.reply": ({ requestId, reply }) => {
       const resolve = replies.get(requestId) ?? fail("not-found", "That request was already answered.");
       replies.delete(requestId);

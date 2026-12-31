@@ -11,6 +11,7 @@ import { applyHunks, diffHunks, hunkText, replaceOnce, resolveForWrite } from ".
 import { canSaveAsRule, deniedBy, isAllowed, isMcpAllowed, mcpDeniedBy, mcpRule } from "./rules.ts";
 import { checkEdit } from "./check.ts";
 import { holdsPrivateKey, isSecretFile } from "../workspace/secret-files.ts";
+import type { Processes, Reading } from "./processes.ts";
 import { numbered, type ToolInput } from "./tools.ts";
 
 export interface Outcome {
@@ -222,22 +223,46 @@ export async function editFile(
   return { status: "done", output: `${old ? "Changed" : "Created"} ${file}.${problems}` };
 }
 
+/** The same rules decide for a command that ends and for one that keeps running. */
+function permitCommand(host: ActionHost, command: string, reason: string, keepsRunning: boolean): Promise<Outcome | null> {
+  return permit(host, {
+    what: `${keepsRunning ? "Start" : "Run"} ${command}`,
+    noun: "command",
+    question: () => ({ kind: "command", command, reason, ...(keepsRunning && { keepsRunning }) }),
+    deniedBy: () => deniedBy(command, host.project().rules),
+    isAllowed: () => isAllowed(command, host.project().rules),
+    saveRule: () => saveRule(host, canSaveAsRule(command) ? command.trim() : null,
+      "This command ran, but Khula will ask again next time: commands with shell operators or a final \"*\" cannot be always allowed."),
+  });
+}
+
+const START_WAIT_MS = 10_000;
+
+export async function startProcess(
+  host: ActionHost, processes: Processes, tool: Extract<ToolInput, { name: "start_process" }>,
+): Promise<Outcome> {
+  const { command, reason } = tool.input;
+  const refused = await permitCommand(host, command, reason, true);
+  if (refused) return refused;
+  // An allow rule can let it through after the person pressed Stop.
+  if (host.signal.aborted) return denied(STOPPED);
+  const id = processes.start(command, host.workspace().root, host.deps.childEnv());
+  const reading = await processes.read(id, START_WAIT_MS, host.signal);
+  return { ...describeProcess(id, reading), status: reading.ended === null ? "done" : "error" };
+}
+
+export function describeProcess(id: string, { output, ended }: Reading): Outcome {
+  const text = output.trimEnd() || "(no new output)";
+  return { status: "done", output: `${text}\n\n${ended === null ? `Process ${id} is running.` : `Process ${id}: ${ended}`}` };
+}
+
 export async function executeCommand(
   host: ActionHost,
   tool: Extract<ToolInput, { name: "run_command" }>,
   onProgress: (output: string) => void,
 ): Promise<Outcome> {
   const { command, reason, timeout_seconds } = tool.input;
-
-  const refused = await permit(host, {
-    what: `Run ${command}`,
-    noun: "command",
-    question: () => ({ kind: "command", command, reason }),
-    deniedBy: () => deniedBy(command, host.project().rules),
-    isAllowed: () => isAllowed(command, host.project().rules),
-    saveRule: () => saveRule(host, canSaveAsRule(command) ? command.trim() : null,
-      "This command ran, but Khula will ask again next time: commands with shell operators or a final \"*\" cannot be always allowed."),
-  });
+  const refused = await permitCommand(host, command, reason, false);
   if (refused) return refused;
 
   const timeout = timeout_seconds ?? DEFAULT_TIMEOUT_S;

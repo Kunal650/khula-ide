@@ -140,7 +140,8 @@ export type PermissionRequest = { id: string; sessionId: string } & (
       after: string;
       hunks: DiffHunk[];
     }
-  | { kind: "command"; command: string; reason: string }
+  /** `keepsRunning`: it goes on after the agent's step, until someone stops it or the session is closed. */
+  | { kind: "command"; command: string; reason: string; keepsRunning?: boolean }
   | { kind: "plan"; plan: string }
   /** A file that usually holds passwords or keys. Its content would go to `server`. */
   | { kind: "read"; path: string; reason: "name" | "private-key"; server: string }
@@ -205,6 +206,13 @@ export interface CheckpointFile {
   created: boolean;
 }
 
+/** Something the agent started that goes on by itself, such as a development server. */
+export interface RunningProcess {
+  id: string;
+  command: string;
+  startedAt: string;
+}
+
 export interface SessionState {
   id: string;
   title: string;
@@ -222,6 +230,7 @@ export interface SessionState {
     earlier: boolean;
   } | null;
   pending: PermissionRequest[];
+  processes: RunningProcess[];
 }
 
 /** A position in a file. Both count from 1; columns count UTF-16 units, as in Monaco. */
@@ -329,6 +338,8 @@ export interface Methods {
   "project.get": [Record<string, never>, ProjectInfo | null];
   "project.open": [{ root: string }, ProjectInfo];
   /** Folders opened lately, the newest first. They need not exist any more. */
+  /** Makes a small project with a bug to try the agent on, unless it is there already, and opens it. Only a new one is trusted. */
+  "project.sample": [Record<string, never>, ProjectInfo];
   "project.recent": [Record<string, never>, string[]];
   "project.forgetRecent": [{ root: string }, string[]];
   "project.trust": [{ trusted: boolean }, ProjectInfo];
@@ -432,7 +443,9 @@ export interface Methods {
   /** The text may be empty when there are images. */
   "session.send": [{ id: string; text: string; images?: NewImage[] }, null];
   "session.image": [{ id: string; image: string }, NewImage];
+  /** Ends the turn. Processes that keep running are not part of it. */
   "session.stop": [{ id: string }, null];
+  "session.stopProcess": [{ id: string; process: string }, null];
   "session.reply": [{ id: string; requestId: string; reply: PermissionReply }, null];
   /** Restores the files in lastChange, or all of changedFiles. Command side effects are not undone. */
   "session.undo": [{ id: string; scope: "last" | "all" }, { restored: string[] }];

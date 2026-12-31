@@ -16,6 +16,7 @@ import { store } from "../state.ts";
 import { field, outcome } from "./form.ts";
 import { placeOf } from "./models.ts";
 import { wideText } from "./trust.ts";
+import { updateSection } from "./updates.ts";
 import { closeMcpSection, mcpSection } from "./mcp.ts";
 
 const SUGGESTED = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
@@ -255,5 +256,5 @@ export function openSettings(): void {
   });
   const model = modelSection(settings, key.show, check.run);
   model.checkSlot.append(check.element);
-  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), projectSection(), editorSection(), looksSection()], onClose: closeMcpSection });
+  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), projectSection(), editorSection(), looksSection(), updateSection()], onClose: closeMcpSection });
 }

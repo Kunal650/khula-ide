@@ -31,6 +31,11 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 - **On Windows, a program can outlive the command that started it.** A command
   that is stopped or timed out ends with everything it started. After a command
   that ended by itself, Windows cannot find what it left running in the background.
+- **A process that keeps running does so until it is stopped.** Starting one asks like any command, and a rule that
+  always allows a command also allows to keep it running. Khula ends it with the session, when you withdraw trust and when it closes;
+  if Khula itself crashes, it can stay.
+- **Updates are only as safe as the release page.** Khula compares a download with the checksum published beside
+  it on GitHub. That finds a damaged file, not one that somebody with access to the repository replaced.
 - **A local MCP server is a program that runs as you.** Khula controls when its tools are
   used, not what the program does. The same goes for what a remote server does with
   the input it gets.

@@ -11,15 +11,17 @@ export interface Preferences {
   formatOnSave: boolean;
   /** A system notification when the agent waits and Khula is in the background. */
   notify: boolean;
+  /** Ask GitHub for a new version at each start. Off until the person turns it on: Khula contacts nobody by itself. */
+  checkUpdates: boolean;
 }
 
-const DEFAULTS: Preferences = { fontSize: 13, tabWidth: 4, wrap: false, autosave: false, formatOnSave: false, notify: true };
+const DEFAULTS: Preferences = { fontSize: 13, tabWidth: 4, wrap: false, autosave: false, formatOnSave: false, notify: true, checkUpdates: false };
 export const LIMITS = { fontSize: { min: 9, max: 32 }, tabWidth: { min: 1, max: 12 } } as const;
 
 function read(): Preferences {
   const saved = load<Partial<Record<keyof Preferences, unknown>>>("preferences", {});
   const next = { ...DEFAULTS };
-  for (const key of ["wrap", "autosave", "formatOnSave", "notify"] as const) {
+  for (const key of ["wrap", "autosave", "formatOnSave", "notify", "checkUpdates"] as const) {
     if (typeof saved[key] === "boolean") next[key] = saved[key];
   }
   for (const key of ["fontSize", "tabWidth"] as const) {

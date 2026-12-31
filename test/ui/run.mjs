@@ -481,6 +481,72 @@ await flow("images go with a message, and a notification tells of a question", {
   await shoot(page, "images-sent");
 });
 
+await flow("first start: connect a model, then the sample project", { mock: { hasKey: false } }, async (page, mock) => {
+  await page.getByRole("heading", { name: "1. Connect an AI model" }).waitFor();
+  await shoot(page, "setup-start");
+  await button(page, "Gemini").click();
+  await button(page, "Connect").click();
+  await page.locator(".outcome.failed").getByText("Paste your key first.").waitFor();
+  await page.getByLabel("Your Gemini key").fill("secret");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Model", { exact: true }).waitFor();
+  assert.deepEqual(await page.getByLabel("Model", { exact: true }).locator("option").allInnerTexts(), ["slow-pro", "fast-pro", "fast-lite"]);
+  assert.equal(await page.getByLabel("Your Gemini key").inputValue(), "", "the key does not stay in the window");
+  await shoot(page, "setup-model");
+  await page.getByLabel("Model", { exact: true }).selectOption("fast-lite");
+  await button(page, "Use this model").click();
+  await page.getByRole("heading", { name: "1. Connect an AI model" }).waitFor({ state: "detached" });
+  assert.deepEqual(mock.lastCall("settings.setModel"), { provider: "openai-compatible", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", model: "fast-lite" });
+  await shoot(page, "setup-done");
+  await button(page, "Try a small sample project").click();
+  await until(async () => /basket total is wrong/.test(await page.getByLabel("Message to the agent").inputValue()), "a first task is suggested");
+  await shoot(page, "setup-sample");
+});
+
+await flow("without a model the agent panel offers to connect one", { mock: { ...opened, hasKey: false } }, async (page) => {
+  await button(page, "Choose a model").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Ollama" }).click();
+  await dialog.getByLabel("Model", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Use this model" }).click();
+  await dialog.waitFor({ state: "detached" });
+  await page.getByRole("heading", { name: "What are we building?" }).waitFor();
+});
+
+await flow("a process keeps running until it is stopped", { mock: opened }, async (page, mock) => {
+  await send(page, "Start the server");
+  await page.getByText("Start this and keep it running?").waitFor();
+  await shoot(page, "process-card");
+  await button(page, "Start").click();
+  await page.getByRole("log").getByText("The server runs.").waitFor();
+  const list = page.getByRole("list", { name: "Running processes" });
+  await list.getByText("npm run dev").waitFor();
+  await shoot(page, "process-running");
+  await button(page, "Stop npm run dev").click();
+  await list.waitFor({ state: "hidden" });
+  assert.equal(mock.lastCall("session.stopProcess").process, "p1");
+});
+
+await flow("updates: looked for when asked, and installed", { mock: opened, init: () => {
+  window.asked = 0;
+  window.khulaDesktop = {
+    version: async () => "0.5.0", installUpdate: async () => "Khula 0.6.0 is downloaded and checked. Its installer starts as soon as you close Khula.",
+    checkUpdate: async () => { window.asked++; return { current: "0.5.0", next: { version: "0.6.0", page: "https://github.com/Kunal650/khula-ide/releases/tag/v0.6.0", megabytes: 149 } }; },
+  };
+} }, async (page) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  assert.equal(await page.evaluate(() => window.asked), 0, "nobody is asked before the person wants it");
+  await button(page, "Settings").first().click();
+  await button(page, "Look for a new version").click();
+  await page.getByText("Khula 0.6.0 is available.").first().waitFor();
+  await button(page, "Download and install (149 MB)").click();
+  await page.getByText("Its installer starts as soon as you close Khula.").first().waitFor();
+  await page.getByLabel("Look for a new version whenever Khula starts").check();
+  await shoot(page, "updates");
+  await page.reload();
+  await page.getByText("Khula 0.6.0 is available. Settings, under Updates, can install it.").first().waitFor();
+});
+
 await flow("editor settings apply at once, save by itself and format", { mock: opened }, async (page, mock) => {
   await page.getByRole("treeitem", { name: "src" }).click();
   await page.getByRole("treeitem", { name: "tax.ts" }).click();

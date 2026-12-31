@@ -75,6 +75,10 @@ export function createAgentService(deps: AgentDeps, opts: AgentServiceOptions = 
       await (await get(id)).stop();
       return null;
     },
+    "session.stopProcess": async ({ id, process }) => {
+      await (await get(id)).stopProcess(process);
+      return null;
+    },
     "session.reply": async ({ id, requestId, reply }) => {
       (await get(id)).reply(requestId, reply);
       return null;

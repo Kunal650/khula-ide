@@ -69,6 +69,7 @@ export const mcpServerSchema: z.ZodType<McpServerConfig> = z.discriminatedUnion(
 export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "project.get": none,
   "project.open": z.object({ root: z.string().min(1).max(4096) }),
+  "project.sample": none,
   "project.recent": none,
   "project.forgetRecent": z.object({ root: z.string().min(1).max(4096) }),
   "project.trust": z.object({ trusted: z.boolean() }),
@@ -163,6 +164,7 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
     // Six of the largest still fit into one message of the socket.
     images: z.array(z.object({ type: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]), data: z.base64().max(5_000_000) })).max(6).optional(),
   }),
+  "session.stopProcess": z.object({ id, process: z.string().max(20) }),
   "session.image": z.object({ id, image: id }),
   "session.stop": z.object({ id }),
   "session.reply": z.object({

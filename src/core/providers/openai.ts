@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import OpenAI from "openai";
 import { fromStatus, isOverflowText, publicUrl, redact } from "./errors.ts";
+import { hostedCostUsd } from "./prices.ts";
 import { MAX_SDK_RETRIES, reportingFetch } from "./retries.ts";
 import {
   LIST_TIMEOUT_MS, MAX_LISTED, ProviderError,
@@ -120,12 +121,15 @@ async function run(
   for await (const chunk of stream) {
     if (chunk.model) servedBy = chunk.model;
     if (chunk.usage) {
-      const cached = chunk.usage.prompt_tokens_details?.cached_tokens ?? 0;
+      const { prompt_tokens: prompt = 0, completion_tokens: answer = 0, total_tokens: all = 0, prompt_tokens_details: details } = chunk.usage;
+      const cached = details?.cached_tokens ?? 0;
+      const written = details?.cache_write_tokens ?? 0;
       usage = {
-        inputTokens: Math.max(0, (chunk.usage.prompt_tokens ?? 0) - cached),
-        outputTokens: chunk.usage.completion_tokens ?? 0,
+        inputTokens: Math.max(0, prompt - cached - written),
+        // Gemini leaves its thinking out of the answer's tokens, but bills it. The total has it.
+        outputTokens: Math.max(answer, all - prompt),
         cacheReadTokens: cached,
-        cacheWriteTokens: 0,
+        cacheWriteTokens: written,
       };
     }
     const choice = chunk.choices?.[0];
@@ -164,7 +168,7 @@ async function run(
     stopReason: stopReason(finish, toolCalls.length > 0),
     ...(finish ? { stopDetail: finish } : {}),
     usage,
-    costUsd: null,
+    costUsd: usage && hostedCostUsd(new URL(client.baseURL).hostname, model, usage),
     ...(extras.length > 0 ? { raw: { extraContent: Object.fromEntries(extras) } satisfies Raw } : {}),
     ...(servedBy && servedBy !== model ? { servedBy } : {}),
   };

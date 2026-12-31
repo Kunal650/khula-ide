@@ -10,6 +10,7 @@ import { Project } from "./project.ts";
 import { checkModel } from "./providers/check.ts";
 import { listModels } from "./providers/index.ts";
 import { ProviderError } from "./providers/types.ts";
+import { makeSample } from "./sample.ts";
 import { paramSchemas } from "./schemas.ts";
 import type { KeyRing } from "./secrets.ts";
 import type { StateStore } from "./state.ts";
@@ -21,6 +22,8 @@ export interface CoreOptions {
   hub: ClientHub;
   createAgent: (deps: AgentDeps) => AgentService;
   onProjectOpened?: (root: string) => void;
+  /** Where the sample project goes. Default: in the user's home folder. */
+  sampleDir?: string;
 }
 
 type SessionMethod = Extract<Method, `session.${string}`>;
@@ -170,6 +173,12 @@ export class Core {
   readonly #handlers: Handlers = {
     "project.get": () => this.#project?.info() ?? null,
     "project.open": ({ root }) => this.openProject(root),
+    "project.sample": async () => {
+      const { root, created } = await makeSample(this.#options.sampleDir);
+      // Khula wrote every file of it just now. A folder that was there before may hold anything.
+      if (created) await this.#options.state.updateProject(await Project.locate(root), (record) => ({ ...record, trusted: true }));
+      return this.openProject(root);
+    },
     "project.recent": () => this.#options.state.recentFolders(),
     "project.forgetRecent": async ({ root }) => {
       await this.#options.state.forgetRecentFolder(root);

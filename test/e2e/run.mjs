@@ -159,6 +159,9 @@ async function run(target) {
     await until(() => model.requests.length === 5, "the model is asked");
     assert.match(JSON.stringify(model.requests[4].messages.at(-1)), /"image_url":\{"url":"data:image\/png;base64,/);
     if (target === "desktop") {
+      const { version } = JSON.parse(await readFile(path.join(root, "package.json"), "utf8"));
+      assert.equal(await page.evaluate(() => window.khulaDesktop.version()), version);
+      assert.match(await page.evaluate(() => window.khulaDesktop.installUpdate().catch((error) => error.message)), /Look for a new version first/);
       assert.equal(await page.evaluate(() => window.khulaDesktop.notify("approval")), undefined);
       assert.match(await page.evaluate(() => window.khulaDesktop.notify("other words").catch((error) => error.message)), /Not allowed/);
     }

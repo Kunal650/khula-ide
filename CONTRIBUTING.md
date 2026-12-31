@@ -10,6 +10,7 @@ npm ci
 npm run check       # types and unit tests
 npm run test:ui     # the window against a mock core (needs Chrome)
 npm run test:e2e    # the whole product, browser and desktop
+node test/real/run.mjs <model> [server address]   # a real model fixes the sample bug; hosted ones cost money
 ```
 
 Set `CHROME` if Chrome is not at `/usr/bin/google-chrome`. On a machine without a

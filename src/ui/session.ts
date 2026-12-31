@@ -81,6 +81,11 @@ export async function setMode(mode: AgentMode): Promise<void> {
 /** The last change of trust. The agent would refuse commands until the core has saved it. */
 export const trustChange: { saved: Promise<unknown> } = { saved: Promise.resolve() };
 
+export async function stopProcess(process: string): Promise<void> {
+  const id = store.state.session?.id;
+  if (id) await attempt(() => rpc.call("session.stopProcess", { id, process }));
+}
+
 /** Returns false when the message was not accepted, so the composer keeps the text. */
 export async function send(text: string, images: NewImage[] = []): Promise<boolean> {
   await trustChange.saved;

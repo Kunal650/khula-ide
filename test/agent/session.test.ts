@@ -43,6 +43,18 @@ function replay(h: Harness): Partial<SessionState> & { transcript: TranscriptIte
 }
 
 describe("a turn", () => {
+  test("an empty answer is asked for once more, and then said", async () => {
+    const h = await harness();
+    h.provider.steps.push(calls(read("missing")), { text: "" }, { text: "I looked, but there is no such file." });
+    const state = await h.run();
+    expect(state.transcript.at(-1)).toMatchObject({ type: "assistant", text: "I looked, but there is no such file." });
+    expect(texts(h.provider.last.messages.at(-1))).toContain("Your answer was empty");
+    const before = h.provider.requests.length;
+    h.provider.steps.push({ text: "" }, { text: "" });
+    expect((await h.run()).transcript.at(-1)).toMatchObject({ type: "notice", text: "The model gave an empty answer." });
+    expect(h.provider.requests.length).toBe(before + 2);
+  });
+
   test("events alone rebuild the final state", async () => {
     const h = await harness();
     await auto(h);

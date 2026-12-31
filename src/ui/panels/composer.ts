@@ -76,6 +76,14 @@ export function focusComposer(): void {
   input.focus();
 }
 
+/** Suggests a message in a new conversation. Never replaces what the person wrote. */
+export function suggest(text: string): void {
+  if (input.value || store.state.session) return;
+  input.value = text;
+  grow();
+  input.focus();
+}
+
 /** Puts a mention of the open file, or the selected lines, into the message. */
 export function mentionCurrent(): void {
   const reference = currentReference();

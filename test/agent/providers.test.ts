@@ -8,7 +8,7 @@ import { createAnthropicProvider } from "../../src/core/providers/anthropic.ts";
 import { duration } from "../../src/core/agent/session.ts";
 import { createProvider, listModels } from "../../src/core/providers/index.ts";
 import { createOpenAiProvider } from "../../src/core/providers/openai.ts";
-import { costUsd } from "../../src/core/providers/prices.ts";
+import { costUsd, hostedCostUsd } from "../../src/core/providers/prices.ts";
 import type { Message, ModelProvider, ModelRequest } from "../../src/core/providers/types.ts";
 import { harness, onCleanup, until } from "./helpers.ts";
 
@@ -296,6 +296,16 @@ test("prices", () => {
   expect(costUsd("claude-haiku-5-5", million)).toBeCloseTo(3);
   expect(costUsd("llama3", million)).toBeNull();
   expect(costUsd("constructor", million)).toBeNull();
+  const google = "generativelanguage.googleapis.com";
+  expect(hostedCostUsd(google, "gemini-4-hydrogen", million)).toBeCloseTo(9);
+  expect(hostedCostUsd(google, "models/gemini-3.1-pro-preview", { ...million, inputTokens: 100_000 })).toBeCloseTo(0.2 + 12);
+  expect(hostedCostUsd(google, "gemini-3.1-pro-preview", million)).toBeCloseTo(4 + 18);
+  expect(hostedCostUsd("api.openai.com", "gpt-6-luna-2026-11-01", { ...million, inputTokens: 0, cacheWriteTokens: 100_000 })).toBeCloseTo(0.0125 + 0.5);
+  expect(hostedCostUsd("api.openai.com", "gpt-6.2-sol", million)).toBeCloseTo(4 + 15);
+  // The same name on another server has another price, or none.
+  expect(hostedCostUsd("localhost", "gpt-6.2-sol", million)).toBeNull();
+  expect(hostedCostUsd("constructor", "x", million)).toBeNull();
+  expect(hostedCostUsd("api.openai.com", "constructor", million)).toBeNull();
 });
 
 // ---------------------------------------------------------- OpenAI-compatible

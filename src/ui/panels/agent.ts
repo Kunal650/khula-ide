@@ -4,12 +4,13 @@ import type { Child } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
 import { label } from "../lib/visible.ts";
 import { confirmDanger } from "../parts/dialog.ts";
-import { newSession, undo } from "../session.ts";
+import { newSession, stopProcess, undo } from "../session.ts";
 import { store, transcript } from "../state.ts";
 import { openActivity } from "./activity.ts";
 import { composer, focusComposer } from "./composer.ts";
 import { openFile } from "./editor.ts";
 import { permissionCard } from "./permission.ts";
+import { modelReady, openSetup } from "./setup.ts";
 import { sessionsView } from "./sessions.ts";
 import { scrollToEnd, stickToEnd, transcriptView } from "./transcript.ts";
 
@@ -77,6 +78,18 @@ function changedFiles(): HTMLElement {
   return strip;
 }
 
+/** What the agent started and is still running, with a way to end it. */
+function processes(): HTMLElement {
+  const list = h("ul", { class: "processes", "aria-label": "Running processes" });
+  store.watch((s) => [s.session?.processes], (running) => {
+    list.hidden = !running?.length;
+    fill(list, (running ?? []).map((process) => h("li", null,
+      h("span", { class: "tool-dot", "aria-hidden": "true" }), h("span", null, "Running: "), h("code", null, label(process.command)),
+      h("button", { type: "button", class: "button button-small", "aria-label": `Stop ${process.command}`, onclick: () => void stopProcess(process.id) }, "Stop"))));
+  });
+  return list;
+}
+
 export function agentPanel(): HTMLElement {
   const title = h("h2", { class: "panel-title" });
   const conversation = h("div", { class: "conversation", tabindex: "-1" });
@@ -100,7 +113,7 @@ export function agentPanel(): HTMLElement {
   };
 
   conversation.append(intro, transcriptView(conversation), requests, working);
-  const main = h("div", { class: "agent-main" }, conversation, jump, elsewhere, changedFiles(), composer());
+  const main = h("div", { class: "agent-main" }, conversation, jump, elsewhere, processes(), changedFiles(), composer());
 
   const updateJump = (): void => {
     const card = requests.querySelector(".card");
@@ -127,8 +140,13 @@ export function agentPanel(): HTMLElement {
   });
   conversation.addEventListener("scroll", updateJump);
   const updateIntro = (): void => {
-    const { project } = store.state;
+    const { project, settings } = store.state;
     intro.hidden = transcript.items.length > 0 || Boolean(store.state.session?.pending.length);
+    if (settings && !modelReady(settings)) {
+      return fill(intro, h("h3", null, "Connect an AI model"),
+        h("p", null, "The agent needs one before it can work: Claude, Gemini, OpenAI, or a free one on this computer."),
+        h("button", { type: "button", class: "button button-primary", onclick: openSetup }, "Choose a model"));
+    }
     fill(intro, h("h3", null, "What are we building?"),
       h("p", null, "The agent reads your project, suggests changes and shows each one before it happens. Every request it sends is in the ",
         h("button", { type: "button", class: "link", onclick: openActivity }, "activity log"), "."),
@@ -136,7 +154,7 @@ export function agentPanel(): HTMLElement {
         h("button", { type: "button", class: "file-link", onclick: () => void openFile(project.instructionsFile ?? "") }, label(project.instructionsFile)), ".") : null);
   };
   transcript.changed.on(updateIntro);
-  store.watch((s) => [s.project, s.session?.pending], updateIntro);
+  store.watch((s) => [s.project, s.settings, s.session?.pending], updateIntro);
 
   return h("div", { class: "panel" },
     h("header", { class: "panel-head" }, title, h("div", { class: "tools" },

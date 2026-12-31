@@ -1,5 +1,5 @@
 /** The first screen: choose a folder to work in. */
-import { openProject } from "../app.ts";
+import { openProject, openSample } from "../app.ts";
 import { fill, h } from "../lib/dom.ts";
 import { icon, mark } from "../lib/icons.ts";
 import { errorText, rpc } from "../lib/rpc.ts";
@@ -7,16 +7,21 @@ import { label } from "../lib/visible.ts";
 import { openDialog } from "../parts/dialog.ts";
 import { toastError } from "../parts/toast.ts";
 import { store } from "../state.ts";
+import { suggest } from "./composer.ts";
+import { modelReady, setupForm } from "./setup.ts";
+
+const SAMPLE_TASK = "The basket total is wrong when there is more than one of an item. Find out why, fix it, and run the tests with: node --test";
 
 function folderForm(onOpen: () => void): HTMLElement {
   const input = h("input", {
     type: "text", id: "folder-path", placeholder: /Win/.test(navigator.platform) ? "C:\\Users\\you\\my-app" : "/home/you/projects/my-app", autocomplete: "off", spellcheck: "false", "data-autofocus": true,
   });
   const problem = h("p", { class: "problem", role: "alert" });
-  const open = async (root: string): Promise<void> => {
+  const open = (root: string): Promise<void> => attemptOpen(() => openProject(root));
+  const attemptOpen = async (action: () => Promise<void>): Promise<void> => {
     problem.textContent = "";
     try {
-      await openProject(root);
+      await action();
       onOpen();
     } catch (error) {
       problem.textContent = errorText(error);
@@ -42,6 +47,10 @@ function folderForm(onOpen: () => void): HTMLElement {
       h("label", { for: "folder-path" }, native ? "Or type its full path" : "Full path of a folder on this computer"),
       h("div", { class: "row" }, input, h("button", { type: "submit", class: `button ${native ? "" : "button-primary"}` }, "Open folder")),
       problem),
+    h("p", { class: "sample" }, "No project at hand? ", h("button", { type: "button", class: "link", onclick: () => void attemptOpen(async () => {
+      await openSample();
+      suggest(SAMPLE_TASK);
+    }) }, "Try a small sample project"), ". It has one bug for the agent to find."),
     recent);
 }
 
@@ -52,18 +61,25 @@ export function openFolderDialog(): void {
 /** Shown while no project is open. */
 export function welcomeScreen(): HTMLElement {
   const slot = h("div");
+  const model = h("section", { class: "welcome-model", hidden: true, "aria-label": "AI model" });
   const screen = h("main", { class: "welcome", hidden: true },
     h("div", { class: "welcome-inner" },
       h("div", { class: "welcome-mark" }, mark(132)),
       h("div", null, h("h1", null, "Khula"),
-        h("p", { class: "lead" }, "An open source code editor with an AI agent that shows every step it takes. Open a folder to start."),
-        slot)));
+        h("p", { class: "lead" }, "An open source code editor with an AI agent that shows every step it takes."),
+        model, slot)));
   store.watch((s) => [s.loaded && !s.project], (show) => {
     screen.hidden = !show;
     if (show) {
       fill(slot, folderForm(() => undefined));
       slot.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }
+  });
+  // Only for someone who has no model yet. Without one, the editor still works.
+  store.watch((s) => [s.loaded && !s.project && s.settings !== null && !modelReady(s.settings)], (needed) => {
+    if (needed === !model.hidden) return;
+    model.hidden = !needed;
+    fill(model, needed ? [h("h2", null, "1. Connect an AI model"), setupForm(() => slot.querySelector<HTMLElement>("button, input")?.focus()), h("h2", null, "2. Open a folder")] : null);
   });
   return screen;
 }

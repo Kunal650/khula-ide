@@ -15,7 +15,8 @@ import {
 } from "../providers/types.ts";
 import { dropImages, hasImages, keepImages, partsOf, readImage, withImages } from "./images.ts";
 import { checkNow } from "./check.ts";
-import { type ActionHost, type Outcome, type Question, editFile, executeCommand, readForModel, useMcpTool } from "./actions.ts";
+import { Processes } from "./processes.ts";
+import { type ActionHost, type Outcome, type Question, describeProcess, editFile, executeCommand, startProcess, readForModel, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
 import { continuation, modeNote, note, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
@@ -67,6 +68,7 @@ export class AgentSession {
   readonly #providerFactory: ProviderFactory;
   readonly #maxModelCalls: number;
   readonly #pending = new Map<string, Pending>();
+  readonly #processes = new Processes(() => this.#emitStatus());
   #controller: AbortController | null = null;
   #run: Promise<void> = Promise.resolve();
   /** The turn reads no more messages, but has not quite ended. */
@@ -177,6 +179,14 @@ export class AgentSession {
     clearTimeout(timer);
   }
 
+  /** The person ends something the agent started. */
+  async stopProcess(id: string): Promise<void> {
+    const command = this.#processes.stop(id);
+    this.data.notes.push(`The person stopped process ${id} (${command}).`);
+    await this.#record("tool", `Stopped by person: ${command}`, { process: id, command, by: "person" });
+    await this.save();
+  }
+
   async setMode(mode: AgentMode): Promise<void> {
     if (mode !== "ask" && mode !== "plan" && mode !== "auto-edit") {
       throw new CoreError("bad-request", "Unknown mode.");
@@ -275,6 +285,7 @@ export class AgentSession {
   /** Ends all activity; the object must not be used afterwards. */
   async close(options: { remove: boolean }): Promise<void> {
     await this.stop();
+    this.#processes.stopAll();
     if (options.remove) this.#deleted = true;
     await this.#saving;
     if (options.remove) await rm(this.dir, { recursive: true, force: true });
@@ -359,6 +370,7 @@ export class AgentSession {
     let overflowed = false;
     let droppedRaw = false;
     let triedWithoutImages = false;
+    let nudged = false;
 
     for (let calls = 0; calls < this.#maxModelCalls; calls++) {
       signal.throwIfAborted();
@@ -426,6 +438,14 @@ export class AgentSession {
       if (toolCalls.length === 0) {
         if (stopReason === "max-tokens") return { level: "info", text: "The answer reached the length limit of the model. Ask it to continue if something is missing." };
         if (stopReason === "other") return { level: "error", text: `The model stopped early (${response.stopDetail ?? "no reason given"}).` };
+        const last = data.history.at(-1);
+        // Small local models often end like this after their last tool call.
+        if (!text && !nudged && last?.role === "user") {
+          nudged = true;
+          last.parts.push({ type: "text", text: note("Your answer was empty. If the work is not finished, go on with it. If it is, tell the person in a sentence or two what you did, what you checked and what is still open.") });
+          await this.save();
+          continue;
+        }
         return text ? null : { level: "info", text: "The model gave an empty answer." };
       }
 
@@ -689,6 +709,19 @@ export class AgentSession {
         if (outcome.status !== "denied") this.data.newCommands.push(this.#redact(tool.input.command));
         return outcome;
       }
+      case "start_process": {
+        const outcome = await startProcess(this.#host(signal), this.#processes, tool);
+        if (outcome.status !== "denied") this.data.newCommands.push(this.#redact(tool.input.command));
+        return outcome;
+      }
+      case "read_process": {
+        const { process: id, wait_seconds } = tool.input;
+        const reading = await this.#processes.read(id, (wait_seconds ?? 5) * 1000, signal);
+        this.data.newCommands.push(`(output of process ${id})`);
+        return describeProcess(id, reading);
+      }
+      case "stop_process":
+        return { status: "done", output: `Stopped: ${this.#processes.stop(tool.input.process)}` };
       case "propose_plan": {
         if (this.#mode() !== "plan") {
           return { status: "error", output: "There is no need for a plan: the mode is not \"plan\". Go ahead with the work." };
@@ -859,6 +892,7 @@ export class AgentSession {
       changedFiles: this.#originals(this.data.checkpoints).map(fileOf),
       lastChange: this.#lastChange(),
       pending: [...this.#pending.values()].map((p) => p.request),
+      processes: this.#processes.running(),
     };
   }
 

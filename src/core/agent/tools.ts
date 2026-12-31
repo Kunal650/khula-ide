@@ -39,6 +39,15 @@ const SCHEMAS = {
     timeout_seconds: z.number().positive().max(MAX_TIMEOUT_S).optional()
       .describe(`Default ${DEFAULT_TIMEOUT_S}`),
   }),
+  start_process: z.object({
+    command: z.string().min(1).describe("Shell command that keeps running, such as a development server or a watcher"),
+    reason: z.string().describe("One short sentence for the person who approves it: what this is for"),
+  }),
+  read_process: z.object({
+    process: z.string().describe("The id that start_process returned"),
+    wait_seconds: z.number().min(0).max(60).optional().describe("How long to wait for new output. Default 5"),
+  }),
+  stop_process: z.object({ process: z.string().describe("The id that start_process returned") }),
   check_file: z.object({ path: filePath }),
   propose_plan: z.object({
     plan: z.string().min(1).describe("The plan in Markdown: what changes in which files, how it is checked, open questions"),
@@ -52,7 +61,10 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   find_files: "Find files by name or path.",
   write_file: "Create a file, or replace all of its content. For a change to part of a file use edit_file.",
   edit_file: "Replace one piece of text in a file. Fails if the text is missing or occurs more than once.",
-  run_command: "Run a shell command such as a build or a test. Everything it starts is ended when it returns, so it cannot leave a server running. Long output is cut in the middle.",
+  run_command: "Run a shell command such as a build or a test. Everything it starts is ended when it returns, so it cannot leave a server running: use start_process for that. Long output is cut in the middle.",
+  start_process: "Start a command that keeps running, and return its id and first output. It ends when you or the person stop it, or when Khula closes. Stop it when the task no longer needs it. Asks the person like run_command.",
+  read_process: "Read what a process has written since you last read it, and whether it still runs.",
+  stop_process: "Stop a process that you started, with everything it started.",
   check_file: "List the errors that the editor's language support finds in one TypeScript, JavaScript or Python file. Runs no command. Useful for the files that use something you changed.",
   propose_plan: "In plan mode, present the plan for approval. If it is approved, editing becomes possible.",
 };
@@ -97,6 +109,9 @@ export function toolTitle(name: string, input: unknown): string {
     write_file: `Write ${field("path")}`,
     edit_file: `Edit ${field("path")}`,
     run_command: `Run ${field("command")}`,
+    start_process: `Start ${field("command")}`,
+    read_process: `Read the output of ${field("process")}`,
+    stop_process: `Stop ${field("process")}`,
     check_file: `Check ${field("path")}`,
     propose_plan: "Propose a plan",
   }[name] ?? `Unknown tool ${name}`;

@@ -21,6 +21,7 @@ Working
 - Do what was asked and no more. Follow the style the project already has.
 - Change existing files with edit_file and create files with write_file. Paths are relative to the project folder.
 - After an edit you are told which errors it brought into that file, when the editor has language support for it. Fix the ones you caused, unless your next edit does. Look at files that use what you changed with check_file.
+- Start servers and watchers with start_process, not run_command, and stop them when they are no longer needed.
 - After a change, check it with the project's own tests or tools when there are any.
 - If a request can be read in ways that lead to different work, ask. Otherwise go ahead.
 

@@ -91,14 +91,15 @@ function commandCard(request: Of<"command">): HTMLElement {
   const allow = (decision: "allow" | "allow-always") => () => void answer(element, request, { decision });
   const lines = request.command.split("\n").length;
   const element = card({
-    request, icon: "terminal", title: "Run this command?",
+    request, icon: "terminal", title: request.keepsRunning ? "Start this and keep it running?" : "Run this command?",
     body: [
       request.reason ? h("p", { class: "card-reason" }, h("span", null, "The agent\u2019s reason: "), label(request.reason)) : null,
+      request.keepsRunning ? h("p", { class: "card-reason" }, "It runs until you or the agent stop it, or Khula closes.") : null,
       lines > 1 ? h("p", { class: "card-reason" }, `${lines} lines, all shown.`) : null,
       h("pre", { class: "exact command", "aria-label": "Command", tabindex: "0" }, exact(request.command)),
       warnings(request.command),
     ],
-    approve: [button("Run once", allow("allow"), true), button("Always allow this command", allow("allow-always"))],
+    approve: [button(request.keepsRunning ? "Start" : "Run once", allow("allow"), true), button("Always allow this command", allow("allow-always"))],
     denyLabel: "Deny", denyPlaceholder: "What should the agent do instead? (optional)",
   });
   return element;
