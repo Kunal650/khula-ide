@@ -218,7 +218,7 @@ test("secrets are kept apart from the settings, and go with the server", async (
   await s.mcp.save(config, { OTHER: "other-value-1" });
   expect((await s.settled("a")).missingSecrets).toEqual([]);
   const file = path.join(s.dataDir, "mcp.json");
-  expect(statSync(file).mode & 0o777).toBe(0o600);
+  if (process.platform !== "win32") expect(statSync(file).mode & 0o777).toBe(0o600);
   expect(readFileSync(file, "utf8")).not.toMatch(new RegExp(`${TOKEN}|other-value`));
   expect([...saved.values()].sort()).toEqual(["other-value-1", TOKEN].sort());
 
