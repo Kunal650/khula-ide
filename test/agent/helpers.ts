@@ -134,6 +134,8 @@ export interface Harness {
     calls: { server: string; tool: string; input: unknown }[];
     answer: (signal: AbortSignal) => Promise<{ text: string; isError: boolean }>;
   };
+  /** Stands in for the language servers. */
+  checkFile: AgentDeps["checkFile"];
   provider: FakeProvider;
   service: ReturnType<typeof createAgentService>;
   events: { event: EventName; data: any }[];
@@ -175,6 +177,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     model: { provider: "openai-compatible", model: "fake-model", baseUrl: "http://fake.test/v1" },
     keys: {},
     mcp: { tools: [], late: [], calls: [], answer: async () => ({ text: "server says hi", isError: false }) },
+    checkFile: () => null,
     provider,
     events: [],
   } as unknown as Harness;
@@ -194,6 +197,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
         return h.mcp.answer(signal);
       },
     },
+    checkFile: (file) => (h.project.trusted ? h.checkFile(file) : null),
     childEnv: () => ({ PATH: process.env.PATH, KHULA_TEST: "yes" }),
   };
   h.restart = () => {

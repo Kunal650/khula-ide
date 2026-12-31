@@ -60,6 +60,7 @@ export class Core {
         }));
       },
       mcp: this.#mcp,
+      checkFile: (path) => (this.#project?.trusted ? this.#language?.check(path) ?? null : null),
       childEnv,
     });
   }
@@ -207,6 +208,12 @@ export class Core {
     "git.stage": ({ paths }) => this.#trusted().git.stage(paths),
     "git.unstage": ({ paths }) => this.#trusted().git.unstage(paths),
     "git.commit": ({ message }) => this.#trusted().git.commit(message),
+    "git.init": () => this.#trusted().git.init(),
+    "git.branches": () => this.#trusted().git.branches(),
+    "git.switch": ({ name, create }) => this.#trusted().git.switch(name, create),
+    "git.push": () => this.#trusted().git.push(),
+    "git.pull": () => this.#trusted().git.pull(),
+    "git.discard": ({ paths }) => this.#trusted().git.discard(paths),
 
     "terminal.create": ({ cols, rows }, client) => {
       const project = this.#trusted();

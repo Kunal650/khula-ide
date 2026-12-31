@@ -375,6 +375,32 @@ await flow("git: diff, stage, commit", { mock: opened }, async (page, mock) => {
   await page.getByText("Nothing staged").waitFor();
 });
 
+await flow("git: discard, pull, new branch, push", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await button(page, "Git").click();
+  await button(page, "Discard changes in test/price.test.ts").click();
+  await button(page, "Cancel").click();
+  assert.equal(mock.lastCall("git.discard"), undefined);
+  await button(page, "Discard changes in test/price.test.ts").click();
+  await shoot(page, "git-discard");
+  await page.getByRole("alertdialog").getByRole("button", { name: /^(Discard the changes|Delete the file)$/ }).click();
+  await until(() => mock.lastCall("git.discard")?.paths.join() === "test/price.test.ts", "one file is discarded");
+
+  await page.getByRole("button", { name: "Pull 2" }).click();
+  await page.getByText("Pulled the new commits.").first().waitFor();
+  await button(page, "Branch main. Switch or create").click();
+  await page.getByRole("option", { name: "older" }).waitFor();
+  await page.keyboard.type("new idea");
+  await page.getByRole("option", { name: "Create the branch new-idea" }).waitFor();
+  await shoot(page, "git-branches");
+  await page.keyboard.press("Enter");
+  await button(page, "Branch new-idea. Switch or create").waitFor();
+  assert.deepEqual(mock.lastCall("git.switch"), { name: "new-idea", create: true });
+  await page.getByRole("button", { name: "Push" }).click();
+  await page.getByText("Pushed to origin/new-idea.").first().waitFor();
+  await shoot(page, "git-remote");
+});
+
 await flow("terminal", { mock: opened }, async (page, mock) => {
   await page.getByRole("treeitem", { name: "src" }).waitFor();
   await page.keyboard.press("Control+`");

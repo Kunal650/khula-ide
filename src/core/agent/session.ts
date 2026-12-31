@@ -13,6 +13,7 @@ import {
   ProviderError,
   type Message, type ModelResponse, type ProviderFactory, type ToolCall, type ToolResult, type ToolSpec, type UserPart,
 } from "../providers/types.ts";
+import { checkNow } from "./check.ts";
 import { type ActionHost, type Outcome, type Question, editFile, executeCommand, readForModel, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
@@ -658,6 +659,8 @@ export class AgentSession {
         if (this.#mode() === "plan") await this.#switchMode("ask");
         return { status: "done", output: PLAN_OK };
       }
+      case "check_file":
+        return checkNow(this.#host(signal), tool.input.path);
       case "read_file": {
         const { files, ...outcome } = await abortable(readForModel(this.#host(signal), tool), signal);
         this.data.newFiles.push(...files);

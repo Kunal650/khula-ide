@@ -105,6 +105,11 @@ export class LanguageServer {
     return this.#session?.triggers.has(character) ?? false;
   }
 
+  /** False when it cannot run, or when `signal` ended the wait. */
+  async untilReady(signal: AbortSignal): Promise<boolean> {
+    return abortable(this.#ready.promise, signal).then(() => true, () => false);
+  }
+
   /** Starts it when it is off. After it was given up, tries again when some time has passed. */
   start(): void {
     const { state } = this.#status;

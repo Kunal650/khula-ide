@@ -1,6 +1,6 @@
 /** Seams between the parts of the core. The agent sees only these. */
 import type {
-  EventName, Events, FileContent, FileEntry, ModelConfig, ProjectInfo, SearchMatch,
+  Diagnostic, EventName, Events, FileContent, FileEntry, ModelConfig, ProjectInfo, SearchMatch,
 } from "../shared/protocol.ts";
 
 export type Emit = <E extends EventName>(event: E, data: Events[E]) => void;
@@ -47,8 +47,17 @@ export interface AgentDeps {
   /** Adds one command pattern to the user's allow rules for the open project. */
   addAllowRule(pattern: string): Promise<void>;
   mcp: McpHub;
+  /** Null in untrusted projects, and for files without language support. */
+  checkFile(path: string): TypeCheck | null;
   /** Environment for child processes: provider keys and the core token removed. */
   childEnv(): NodeJS.ProcessEnv;
+}
+
+/** One file, looked at by its language server for the agent. */
+export interface TypeCheck {
+  /** Null when there was no answer in time. `written`: this text was just saved. */
+  errors(text: string, opts: { signal: AbortSignal; timeoutMs: number; written?: boolean }): Promise<Diagnostic[] | null>;
+  end(): void;
 }
 
 /** Connections to the user's MCP servers. Implemented in src/core/mcp/index.ts. */

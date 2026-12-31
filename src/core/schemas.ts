@@ -92,6 +92,12 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "git.stage": z.object({ paths }),
   "git.unstage": z.object({ paths }),
   "git.commit": z.object({ message: z.string().max(100_000) }),
+  "git.init": none,
+  "git.branches": none,
+  "git.switch": z.object({ name: z.string().min(1).max(250), create: z.boolean() }),
+  "git.push": none,
+  "git.pull": none,
+  "git.discard": z.object({ paths }),
 
   "terminal.create": z.object({ cols: size, rows: size }),
   "terminal.write": z.object({ id, data: text }),

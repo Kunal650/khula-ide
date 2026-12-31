@@ -42,6 +42,8 @@ export interface GitFile {
 export interface GitStatus {
   isRepo: boolean;
   branch: string | null;
+  /** The branch on a remote that this one follows, as of the last fetch. */
+  upstream: { name: string; ahead: number; behind: number; gone: boolean } | null;
   files: GitFile[];
 }
 
@@ -327,6 +329,17 @@ export interface Methods {
   "git.stage": [{ paths: string[] }, GitStatus];
   "git.unstage": [{ paths: string[] }, GitStatus];
   "git.commit": [{ message: string }, GitStatus];
+  /** Starts a repository in the project folder. */
+  "git.init": [Record<string, never>, GitStatus];
+  /** Local branches, the last used first. */
+  "git.branches": [Record<string, never>, string[]];
+  "git.switch": [{ name: string; create: boolean }, GitStatus];
+  /** Never forces. A branch that follows nothing is put on the remote and follows it from then on. */
+  "git.push": [Record<string, never>, GitStatus];
+  /** Only fast-forwards, so it never leaves a merge half done. */
+  "git.pull": [Record<string, never>, GitStatus];
+  /** Puts files back to what is staged or committed, and deletes new ones. It cannot be undone. */
+  "git.discard": [{ paths: string[] }, GitStatus];
 
   "terminal.create": [{ cols: number; rows: number }, { id: string }];
   "terminal.write": [{ id: string; data: string }, null];

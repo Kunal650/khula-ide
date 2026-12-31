@@ -9,6 +9,7 @@ import {
 import { DEFAULT_TIMEOUT_S, runCommand } from "./command.ts";
 import { applyHunks, diffHunks, hunkText, replaceOnce, resolveForWrite } from "./edits.ts";
 import { canSaveAsRule, deniedBy, isAllowed, isMcpAllowed, mcpDeniedBy, mcpRule } from "./rules.ts";
+import { checkEdit } from "./check.ts";
 import { holdsPrivateKey, isSecretFile } from "../workspace/secret-files.ts";
 import { numbered, type ToolInput } from "./tools.ts";
 
@@ -186,18 +187,26 @@ export async function editFile(
     }
   }
 
+  const check = await checkEdit(host, file, target.absolute, old?.content ?? null, result);
   // Time has passed: look again before writing.
-  await resolveForWrite(workspace, file);
-  const now = await readOld(workspace, target);
-  if (now?.content !== old?.content) {
-    throw new CoreError("conflict", `${file} was changed by someone else in the meantime, so the edit was not applied. Read the file again.`);
-  }
-  const checkpoint = await host.checkpoint(file, old?.bytes ?? null);
+  let problems: string;
   try {
-    await workspace.write(file, result, now?.version);
-  } catch (error) {
-    await checkpoint.discard();
-    throw error;
+    if (host.signal.aborted) return denied(STOPPED);
+    await resolveForWrite(workspace, file);
+    const now = await readOld(workspace, target);
+    if (now?.content !== old?.content) {
+      throw new CoreError("conflict", `${file} was changed by someone else in the meantime, so the edit was not applied. Read the file again.`);
+    }
+    const checkpoint = await host.checkpoint(file, old?.bytes ?? null);
+    try {
+      await workspace.write(file, result, now?.version);
+    } catch (error) {
+      await checkpoint.discard();
+      throw error;
+    }
+    problems = await check.written();
+  } finally {
+    check.end();
   }
 
   if (rejected.length > 0) {
@@ -207,10 +216,10 @@ export async function editFile(
       // The hunks quote the file, and the model may not have been allowed to read it.
       output: isSecretFile(target.absolute) || isSecretFile(file)
         ? `Only part of the edit was applied to ${file}: the person accepted ${kept} of ${hunks.length} changes.`
-        : `Only part of the edit was applied to ${file}: the person accepted ${kept} of ${hunks.length} changes. These were rejected and are NOT in the file:\n${rejected.map(hunkText).join("\n")}\nThe file differs from what you proposed. Read it again before you edit it further.`,
+        : `Only part of the edit was applied to ${file}: the person accepted ${kept} of ${hunks.length} changes. These were rejected and are NOT in the file:\n${rejected.map(hunkText).join("\n")}\nThe file differs from what you proposed. Read it again before you edit it further.${problems}`,
     };
   }
-  return { status: "done", output: old ? `Changed ${file}.` : `Created ${file}.` };
+  return { status: "done", output: `${old ? "Changed" : "Created"} ${file}.${problems}` };
 }
 
 export async function executeCommand(

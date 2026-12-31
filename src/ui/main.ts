@@ -16,6 +16,7 @@ import { focusRequest } from "./panels/agent.ts";
 import { focusComposer, mentionCurrent } from "./panels/composer.ts";
 import { activePath, closeTab, focusEditor, hasActiveFile, openFile, saveActive, stepTab } from "./panels/editor.ts";
 import { newFile, revealInTree } from "./panels/files.ts";
+import { openBranches, sync } from "./panels/git.ts";
 import { openSettings } from "./panels/settings.ts";
 import { connectionBar } from "./panels/statusbar.ts";
 import { create as createTerminal, toggleTerminalReader } from "./panels/terminal.ts";
@@ -31,6 +32,7 @@ import { store } from "./state.ts";
 
 const hasProject = (): boolean => store.state.project !== null;
 const isTrusted = (): boolean => store.state.project?.trusted ?? false;
+const hasRepo = (): boolean => store.state.git?.isRepo ?? false;
 
 /** Files by name; "name:12" goes to a line, and ">" lists commands instead. */
 async function findFiles(query: string): Promise<PickerItem[]> {
@@ -79,6 +81,9 @@ register(
   command("show-files", "Show files", () => showView("files"), { keys: "Mod+Shift+E", enabled: hasProject }),
   command("show-search", "Search in files", () => showView("search"), { keys: "Mod+Shift+F", enabled: hasProject }),
   command("show-git", "Show Git", () => showView("git"), { keys: "Mod+Shift+G", enabled: hasProject }),
+  command("branches", "Git: switch or create a branch", openBranches, { enabled: hasRepo }),
+  command("git-push", "Git: push", () => { showView("git"); void sync("git.push"); }, { enabled: hasRepo }),
+  command("git-pull", "Git: pull", () => { showView("git"); void sync("git.pull"); }, { enabled: hasRepo }),
   command("toggle-side", "Show or hide the side panel", () => toggleSide(), { keys: "Mod+B", enabled: hasProject }),
   command("toggle-agent", "Show or hide the agent panel", () => toggleAgent(), { keys: "Mod+Alt+B", enabled: hasProject }),
   command("toggle-terminal", "Show or hide the terminal", () => toggleTerminal(), { keys: "Ctrl+`", inTerminal: true, enabled: hasProject }),

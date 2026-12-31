@@ -1,11 +1,12 @@
 import { lstat } from "node:fs/promises";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   type CompletionItem, CoreError, type Diagnostic, type LanguageServerId, type LanguageServerStatus,
   type Location, type Position, type Range, type SignatureHelp,
 } from "../../shared/protocol.ts";
 import type { Client } from "../clients.ts";
-import type { Emit } from "../interfaces.ts";
+import type { Emit, TypeCheck } from "../interfaces.ts";
 import { completions, typedBefore } from "./completion.ts";
 import { isObj, toDiagnostics, toHover, toLocations, toSignatureHelp } from "./convert.ts";
 import { languageOf } from "./languages.ts";
@@ -22,6 +23,10 @@ const MAX_REPORTED = 2_000;
 const PULL_DELAY_MS = 120;
 const PULL_RETRY_MS = 500;
 const MAX_PULL_RETRIES = 10;
+const CHECK_RETRY_MS = 200;
+/** After this many checks in a row without an answer in time, the agent works without them for a while. */
+const MAX_MISSED_CHECKS = 2;
+const CHECK_PAUSE_MS = 120_000;
 
 const IDS: LanguageServerId[] = ["typescript", "python"];
 /** After one of these changed, installed packages did too, which the watcher does not see on Linux. */
@@ -71,6 +76,8 @@ interface Side {
   documents: Map<string, Document>;
   pushed: Map<string, Diagnostic[]>;
   pulled: Map<string, Diagnostic[]>;
+  /** The version of the text that the pushed diagnostics are about. */
+  judged: Map<string, number>;
   /** What the clients were told last, as JSON. */
   told: Map<string, string>;
   waiting: Set<string>;
@@ -90,6 +97,8 @@ export class LanguageService {
   /** Files that the servers have been told about. */
   readonly #known = new Set<string>();
   #changes: Promise<unknown> = Promise.resolve();
+  #missedChecks = 0;
+  #noChecksUntil = 0;
 
   constructor(options: LanguageServiceOptions) {
     this.#options = options;
@@ -186,6 +195,57 @@ export class LanguageService {
       (answer) => toLocations(answer, this.#uris), []);
   }
 
+  /**
+   * For the agent: the errors in a text of one file, without a window. The file counts
+   * as open until `end`. Null when there is no language support for it, or not now.
+   */
+  check(input: string): TypeCheck | null {
+    const file = this.#options.normalise(input);
+    const language = languageOf(file);
+    if (!language || Date.now() < this.#noChecksUntil) return null;
+    const side = this.#sides.get(language.server)!;
+    const client: Client = { send: () => {}, congested: () => false, closed: false };
+    return {
+      errors: async (text, { signal, timeoutMs, written }) => {
+        const late = AbortSignal.timeout(timeoutMs);
+        const stop = AbortSignal.any([signal, late]);
+        // Also tells the server about a new file, which others may import.
+        if (written) this.filesChanged([file]);
+        await this.#changes;
+        if (stop.aborted || text.length > MAX_TEXT) return null;
+        this.open(client, file, text);
+        const found = await this.#judge(side, file, text, stop);
+        if (found) this.#missedChecks = 0;
+        else if (late.aborted && !signal.aborted && ++this.#missedChecks >= MAX_MISSED_CHECKS) {
+          this.#missedChecks = 0;
+          this.#noChecksUntil = Date.now() + CHECK_PAUSE_MS;
+        }
+        return found?.filter((item) => item.severity === "error") ?? null;
+      },
+      end: () => this.close(client, file),
+    };
+  }
+
+  /** What the server says about exactly this text, or null. */
+  async #judge(side: Side, file: string, text: string, stop: AbortSignal): Promise<Diagnostic[] | null> {
+    while (await side.server.untilReady(stop)) {
+      const doc = side.documents.get(file);
+      // A window may have the file open with other text, which goes first.
+      if (!doc?.sent || doc.text !== text) return null;
+      const { version } = doc;
+      if (side.server.pulls) {
+        const answer = await side.server.request("textDocument/diagnostic",
+          { textDocument: { uri: this.#uris.toUri(file) } }, this.#timeouts.diagnostics, stop).catch(() => undefined);
+        if (answer === undefined) return null;
+        if (isObj(answer) && answer.kind === "full" && doc.version === version) return toDiagnostics(answer.items);
+      } else if (side.judged.get(file) === version) {
+        return side.pushed.get(file) ?? [];
+      }
+      await delay(CHECK_RETRY_MS, undefined, { signal: stop }).catch(() => {});
+    }
+    return null;
+  }
+
   /** Paths that changed on disk, from the watcher. "" means that anything may have. */
   filesChanged(paths: string[]): void {
     const running = [...this.#sides.values()].filter((side) => side.server.status.state !== "off");
@@ -219,6 +279,7 @@ export class LanguageService {
       side.waiting.clear();
       side.pushed.clear();
       side.pulled.clear();
+      side.judged.clear();
       for (const file of [...side.told.keys()]) this.#tell(side, file);
       side.server.stop();
     }
@@ -229,7 +290,7 @@ export class LanguageService {
   #side(id: LanguageServerId): Side {
     const { root, childEnv, emit, find, limits } = this.#options;
     const side: Side = {
-      documents: new Map(), pushed: new Map(), pulled: new Map(), told: new Map(), waiting: new Set(), timer: null, pulling: null,
+      documents: new Map(), pushed: new Map(), pulled: new Map(), judged: new Map(), told: new Map(), waiting: new Set(), timer: null, pulling: null,
       server: new LanguageServer({
         id, root, uris: this.#uris, childEnv, limits: { ...SERVER_LIMITS, ...limits }, ...(find && { find }),
         onStatus: (status) => {
@@ -242,6 +303,7 @@ export class LanguageService {
         },
         onReady: () => {
           side.pushed.clear();
+          side.judged.clear();
           for (const doc of side.documents.values()) {
             doc.sent = false;
             this.#update(side, doc, doc.text);
@@ -253,6 +315,8 @@ export class LanguageService {
           if (!isObj(params) || file === null) return;
           if (!side.pushed.has(file) && side.pushed.size >= MAX_REPORTED) return;
           side.pushed.set(file, toDiagnostics(params.diagnostics));
+          const version = params.version ?? side.documents.get(file)?.version;
+          if (typeof version === "number") side.judged.set(file, version);
           this.#tell(side, file);
         },
         onRefresh: () => this.#pullSoon(side),
@@ -307,6 +371,7 @@ export class LanguageService {
     doc.sent = false;
     side.waiting.delete(doc.path);
     side.pulled.delete(doc.path);
+    side.judged.delete(doc.path);
     this.#tell(side, doc.path);
   }
 
@@ -371,7 +436,7 @@ export class LanguageService {
   }
 
   /** Asks for the diagnostics of all open files again, as one file can affect the others. */
-  #pullSoon(side: Side, first?: string, delay = PULL_DELAY_MS): void {
+  #pullSoon(side: Side, first?: string, wait = PULL_DELAY_MS): void {
     if (!side.server.pulls) return;
     side.pulling?.abort();
     const others = [...side.documents.values()].filter((doc) => doc.sent).map((doc) => doc.path);
@@ -380,7 +445,7 @@ export class LanguageService {
     side.timer = setTimeout(() => {
       side.timer = null;
       void this.#pull(side);
-    }, delay);
+    }, wait);
     side.timer.unref();
   }
 

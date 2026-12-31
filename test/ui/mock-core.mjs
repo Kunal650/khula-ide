@@ -104,7 +104,10 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     if (text === undefined) fail("not-found", `There is no file at ${path}.`);
     return { path, content: text, version: hash(text) };
   };
-  const status = () => ({ isRepo: true, branch: "main", files: git });
+  let branch = "main";
+  const branches = ["main", "older"];
+  let upstream = { name: "origin/main", ahead: 0, behind: 2, gone: false };
+  const status = () => ({ isRepo: true, branch, upstream, files: git });
 
   /** Changes a file the way another program would. */
   const writeOnDisk = (path, text) => {
@@ -333,7 +336,22 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     "git.diff": ({ path }) => ({ before: (files.get(path) ?? "").replace("1.15", "1.14").replace("let sum = 0", "let sum = 1"), after: files.get(path) ?? "" }),
     "git.stage": ({ paths }) => { git = git.map((f) => (paths.includes(f.path) ? { ...f, index: f.index === "?" ? "A" : "M", worktree: " " } : f)); return status(); },
     "git.unstage": ({ paths }) => { git = git.map((f) => (paths.includes(f.path) ? { ...f, index: " ", worktree: "M" } : f)); return status(); },
-    "git.commit": () => { git = git.filter((f) => f.worktree !== " "); return status(); },
+    "git.commit": () => {
+      git = git.filter((f) => f.worktree !== " ");
+      if (upstream) upstream = { ...upstream, ahead: upstream.ahead + 1 };
+      return status();
+    },
+    "git.init": () => status(),
+    "git.branches": () => { needTrust(); return branches; },
+    "git.switch": ({ name, create }) => {
+      if (create) branches.push(name);
+      branch = name;
+      upstream = null;
+      return status();
+    },
+    "git.push": () => { upstream = { name: `origin/${branch}`, ahead: 0, behind: upstream?.behind ?? 0, gone: false }; return status(); },
+    "git.pull": () => { upstream = { ...upstream, behind: 0 }; return status(); },
+    "git.discard": ({ paths }) => { git = git.filter((f) => !paths.includes(f.path)); return status(); },
     "terminal.create": () => {
       needTrust();
       const id = `t${++terminalId}`;

@@ -4,17 +4,27 @@ import { errnoOf } from "./errors.ts";
 import { decodeText, type ProjectFiles } from "./files.ts";
 
 const TIMEOUT_MS = 60_000;
+/** For talking to a server, where a sign-in window may be waiting too. */
+const REMOTE_TIMEOUT_MS = 300_000;
+const MAX_BRANCHES = 1_000;
 const MAX_OUTPUT = 64 * 1024 * 1024;
 /** Set when Khula itself was started from a Git hook; they would redirect every call. */
 const REPO_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE"];
 
-export const NO_REPO: GitStatus = { isRepo: false, branch: null, files: [] };
+export const NO_REPO: GitStatus = { isRepo: false, branch: null, upstream: null, files: [] };
 
 interface Result {
   code: number;
   stdout: Buffer;
   stderr: string;
 }
+
+interface RunOptions {
+  timeout?: number;
+  env?: NodeJS.ProcessEnv;
+}
+
+const isConflict = ({ index, worktree }: GitFile): boolean => index === "U" || worktree === "U" || (index === worktree && "AD".includes(index));
 
 /** Git for one project. Only call it for a trusted one: Git runs programs that the repository names. */
 export class Git {
@@ -67,6 +77,104 @@ export class Git {
     });
   }
 
+  init(): Promise<GitStatus> {
+    return this.#inTurn(async () => {
+      if (await this.#prefix() !== null) throw new CoreError("bad-request", "This folder is part of a Git repository already.");
+      await this.#must(["init", "--quiet"]);
+      return this.#status();
+    });
+  }
+
+  branches(): Promise<string[]> {
+    return this.#inTurn(async () => {
+      if (await this.#prefix() === null) throw notRepo();
+      const { stdout } = await this.#must([
+        "for-each-ref", "--sort=-committerdate", `--count=${MAX_BRANCHES}`, "--format=%(refname:lstrip=2)", "refs/heads",
+      ]);
+      return stdout.toString("utf8").split("\n").filter(Boolean);
+    });
+  }
+
+  switch(name: string, create: boolean): Promise<GitStatus> {
+    return this.#inTurn(async () => {
+      if (await this.#prefix() === null) throw notRepo();
+      // "@{-1}" is a name for Git too, and "-f" an option.
+      const valid = !name.startsWith("-") && (await this.#run(["check-ref-format", `refs/heads/${name}`])).code === 0;
+      if (!valid) throw new CoreError("bad-request", "This is not a name that a branch can have.");
+      await this.#must(["switch", "--quiet", "--no-guess", ...(create ? ["--create"] : []), name]);
+      return this.#status();
+    });
+  }
+
+  async push(): Promise<GitStatus> {
+    const { branch, upstream } = await this.#onBranch();
+    let args = ["push", "--quiet"];
+    if (!upstream || upstream.gone) {
+      const remotes = (await this.#must(["remote"])).stdout.toString("utf8").split("\n").filter(Boolean);
+      const remote = remotes.includes("origin") ? "origin" : remotes.length === 1 ? remotes[0]! : null;
+      if (remote === null || remote.startsWith("-")) {
+        throw new CoreError("bad-request", remotes.length === 0
+          ? "This repository has no remote to push to. Add one in the terminal: git remote add origin <address>"
+          : "This repository has several remotes, and none is called origin. Push once in the terminal to choose one.");
+      }
+      args = [...args, "--set-upstream", remote, `refs/heads/${branch}`];
+    }
+    await this.#remote(args);
+    return this.status();
+  }
+
+  async pull(): Promise<GitStatus> {
+    const { upstream } = await this.#onBranch();
+    if (!upstream || upstream.gone) throw new CoreError("bad-request", "This branch does not follow a branch on a remote, so there is nothing to pull.");
+    await this.#remote(["fetch", "--quiet"]);
+    return this.#inTurn(async () => {
+      const now = await this.#status();
+      if (now.upstream && now.upstream.ahead > 0 && now.upstream.behind > 0) {
+        throw new CoreError("conflict", `You and ${now.upstream.name} both have new commits, so they must be merged. Khula does not do that yet: run git pull in the terminal.`);
+      }
+      if (now.upstream && now.upstream.behind > 0) await this.#must(["merge", "--quiet", "--ff-only", "@{upstream}"]);
+      return this.#status();
+    });
+  }
+
+  discard(paths: string[]): Promise<GitStatus> {
+    return this.#inTurn(async () => {
+      const { isRepo, files } = await this.#status();
+      if (!isRepo) throw notRepo();
+      const known = new Map(files.map((file) => [file.path, file]));
+      const restore: string[] = [];
+      const remove: string[] = [];
+      // Only files that are listed: a folder, or "", would take everything in it along.
+      for (const path of paths) {
+        const file = known.get(path);
+        if (!file || file.worktree === " ") throw new CoreError("bad-request", `${path} has no changes to discard.`);
+        if (isConflict(file)) throw new CoreError("bad-request", `${path} is in conflict. Settle that first.`);
+        const { relative } = await this.#files.guard.resolveEntry(path);
+        (file.worktree === "?" ? remove : restore).push(relative);
+      }
+      if (restore.length > 0) {
+        await this.#must(["restore", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"], restore.join("\0"));
+      }
+      for (const path of remove) await this.#files.delete(path);
+      return this.#status();
+    });
+  }
+
+  async #onBranch(): Promise<{ branch: string; upstream: GitStatus["upstream"] }> {
+    const { isRepo, branch, upstream } = await this.status();
+    if (!isRepo) throw notRepo();
+    if (branch === null) throw new CoreError("bad-request", "No branch is checked out. Create one first.");
+    return { branch, upstream };
+  }
+
+  /** Not in turn: it can take minutes and does not touch the index. */
+  async #remote(args: string[]): Promise<void> {
+    // Nobody could answer a question about a passphrase or an unknown server.
+    const ownSsh = this.#childEnv().GIT_SSH_COMMAND || this.#childEnv().GIT_SSH
+      || (await this.#run(["config", "core.sshCommand"])).code === 0;
+    await this.#must(args, "", { timeout: REMOTE_TIMEOUT_MS, env: ownSsh ? {} : { GIT_SSH_COMMAND: "ssh -oBatchMode=yes" } });
+  }
+
   #onPaths(command: string[], paths: string[]): Promise<GitStatus> {
     return this.#inTurn(async () => {
       // With no path at all, Git would take the whole repository.
@@ -108,13 +216,13 @@ export class Git {
     return result.code === 0 ? decodeText(result.stdout, shown) : null;
   }
 
-  async #must(args: string[], input?: string): Promise<Result> {
-    const result = await this.#run(args, input);
+  async #must(args: string[], input?: string, more?: RunOptions): Promise<Result> {
+    const result = await this.#run(args, input, more);
     if (result.code !== 0) throw gitError(result);
     return result;
   }
 
-  #run(args: string[], input = ""): Promise<Result> {
+  #run(args: string[], input = "", { timeout = TIMEOUT_MS, env: extra = {} }: RunOptions = {}): Promise<Result> {
     const env = this.#childEnv();
     for (const name of REPO_VARIABLES) delete env[name];
     Object.assign(env, {
@@ -124,13 +232,13 @@ export class Git {
       GIT_LITERAL_PATHSPECS: "1", // A file may be called "*.ts".
       GIT_EDITOR: "true",
       GIT_PAGER: "cat",
-    });
+    }, extra);
     return new Promise((resolve, reject) => {
       const child = execFile(
         "git",
         // A folder that merely looks like a repository, with its own config, is not one.
         ["-c", "safe.bareRepository=explicit", ...args],
-        { cwd: this.#files.root, env, encoding: "buffer", timeout: TIMEOUT_MS, maxBuffer: MAX_OUTPUT, windowsHide: true },
+        { cwd: this.#files.root, env, encoding: "buffer", timeout, maxBuffer: MAX_OUTPUT, windowsHide: true },
         (error, stdout, stderr) => {
           if (!error) return resolve({ code: 0, stdout, stderr: stderr.toString("utf8") });
           if (typeof error.code === "number") return resolve({ code: error.code, stdout, stderr: stderr.toString("utf8") });
@@ -160,14 +268,16 @@ function gitError(result: Result): CoreError {
 }
 
 /** Parses `status --porcelain=v1 -z --branch`. */
-export function parseStatus(output: string, prefix: string): { branch: string | null; files: GitFile[] } {
+export function parseStatus(output: string, prefix: string): Pick<GitStatus, "branch" | "upstream" | "files"> {
   const files: GitFile[] = [];
   let branch: string | null = null;
+  let upstream: GitStatus["upstream"] = null;
   const records = output.split("\0");
   for (let i = 0; i < records.length; i++) {
     const record = records[i]!;
     if (record.startsWith("## ")) {
       branch = parseBranch(record.slice(3));
+      upstream = parseUpstream(record.slice(3));
     } else if (record.length > 3) {
       const index = record[0]!;
       const worktree = record[1]!;
@@ -177,7 +287,7 @@ export function parseStatus(output: string, prefix: string): { branch: string | 
       if (path.startsWith(prefix)) files.push({ path: path.slice(prefix.length), index, worktree });
     }
   }
-  return { branch, files };
+  return { branch, upstream, files };
 }
 
 function parseBranch(header: string): string | null {
@@ -185,4 +295,11 @@ function parseBranch(header: string): string | null {
   const unborn = /^(?:No commits yet|Initial commit) on (.+)$/.exec(header);
   // A branch name can hold neither ".." nor a space.
   return (unborn?.[1] ?? header).split("...")[0]!.split(" ")[0]!;
+}
+
+function parseUpstream(header: string): GitStatus["upstream"] {
+  const [, name, state = ""] = /\.\.\.(\S+)(?: \[(.+)\])?$/.exec(header) ?? [];
+  if (!name) return null;
+  const count = (word: string): number => Number(new RegExp(`\\b${word} (\\d+)`).exec(state)?.[1] ?? 0);
+  return { name, ahead: count("ahead"), behind: count("behind"), gone: state === "gone" };
 }

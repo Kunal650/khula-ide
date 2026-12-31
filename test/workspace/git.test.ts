@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, onTestFinished, test } from "vitest";
 import { childEnv } from "../../src/core/child-env.ts";
@@ -27,7 +27,7 @@ test("a folder without a repository", async () => {
 test("a repository without commits: stage, unstage, diff, commit", async () => {
   const root = repo({ "a.txt": "one\n" });
   const git = open(root);
-  expect(await git.status()).toEqual({ isRepo: true, branch: "main", files: [{ path: "a.txt", index: "?", worktree: "?" }] });
+  expect(await git.status()).toEqual({ isRepo: true, branch: "main", upstream: null, files: [{ path: "a.txt", index: "?", worktree: "?" }] });
   expect(await git.diff("a.txt", false)).toEqual({ before: "", after: "one\n" });
   expect((await git.stage(["a.txt"])).files).toEqual([{ path: "a.txt", index: "A", worktree: " " }]);
   expect(await git.diff("a.txt", true)).toEqual({ before: "", after: "one\n" });
@@ -65,7 +65,7 @@ test("renames and deletions can be handled path by path", async () => {
 
 test("unusual names are taken literally", async () => {
   // Windows does not allow the others.
-  const names = ["-rf", "with space", "[a].txt", ...(process.platform === "win32" ? [] : ["*.txt", "é\nnewline", ":(top)x", "0:a"])];
+  const names = ["-rf", "with space", "[a].txt", ...(process.platform === "win32" ? [] : ["[ab].txt", "é\nnewline", ":(top)x", "0:a"])];
   const root = repo(Object.fromEntries(names.map((name) => [name, name])));
   put(root, "other.txt", "");
   const git = open(root);
@@ -93,7 +93,7 @@ test("detached HEAD, binary files and errors", async () => {
   await git.stage([""]);
   await git.commit("c");
   run(root, "checkout", "-q", "--detach");
-  expect(await git.status()).toEqual({ isRepo: true, branch: null, files: [] });
+  expect(await git.status()).toEqual({ isRepo: true, branch: null, upstream: null, files: [] });
   await expect(git.diff("b.bin", true)).rejects.toThrow(/binary/);
   await expect(git.stage(["missing"])).rejects.toMatchObject({ code: "failed" });
   await expect(git.stage([])).rejects.toMatchObject({ code: "bad-request" });
@@ -112,8 +112,110 @@ test("a folder that only looks like a repository runs nothing", async () => {
 
 test("parses porcelain output", () => {
   expect(parseStatus("## main...origin/main [ahead 1]\0R  new\0old\0 M x\0", "")).toEqual({
-    branch: "main",
+    branch: "main", upstream: { name: "origin/main", ahead: 1, behind: 0, gone: false },
     files: [{ path: "new", index: "R", worktree: " " }, { path: "x", index: " ", worktree: "M" }],
   });
   expect(parseStatus("## v1.2...origin/v1.2\0", "").branch).toBe("v1.2");
+  expect(parseStatus("## a...b/a [ahead 2, behind 13]\0", "").upstream).toEqual({ name: "b/a", ahead: 2, behind: 13, gone: false });
+  expect(parseStatus("## a...b/a [gone]\0", "").upstream).toMatchObject({ gone: true });
+  expect(parseStatus("## a\0", "").upstream).toBeNull();
+});
+
+/** A repository with one commit, and the bare one that it was pushed to. */
+async function shared(files: Record<string, string> = { "a.txt": "one\n" }) {
+  const root = repo(files);
+  const remote = tempDir();
+  run(remote, "init", "-q", "--bare", "-b", "main");
+  run(root, "remote", "add", "origin", remote);
+  run(root, "config", "core.autocrlf", "false");
+  const git = open(root);
+  await git.stage([""]);
+  await git.commit("first");
+  return { root, remote, git };
+}
+
+test("branches: list, create, switch, and names that are none", async () => {
+  const { root, git } = await shared();
+  expect(await git.switch("feature/x", true)).toMatchObject({ branch: "feature/x" });
+  expect((await git.branches()).sort()).toEqual(["feature/x", "main"]);
+  expect(await git.switch("main", false)).toMatchObject({ branch: "main" });
+  for (const name of ["-f", "--detach", "@{-1}", "a b", "a..b", ""]) await expect(git.switch(name, false), name).rejects.toThrow();
+  for (const name of ["-f", "@{-1}", "a..b"]) await expect(git.switch(name, true), name).rejects.toThrow(/not a name/);
+  await expect(git.switch("main", true)).rejects.toThrow(/already exists/);
+  await expect(git.switch("nowhere", false)).rejects.toThrow();
+  // A change that switching would lose stops it.
+  await git.switch("feature/x", false);
+  put(root, "a.txt", "two\n");
+  await git.stage([""]);
+  await git.commit("second");
+  put(root, "a.txt", "mine\n");
+  await expect(git.switch("main", false)).rejects.toThrow(/overwritten/);
+  expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("mine\n");
+});
+
+test("push publishes a new branch, then counts, and pull only fast-forwards", async () => {
+  const { root, remote, git } = await shared();
+  expect(await git.push()).toMatchObject({ upstream: { name: "origin/main", ahead: 0, behind: 0, gone: false } });
+  const other = path.join(tempDir(), "clone");
+  run(root, "clone", "-q", remote, other);
+  run(other, "config", "user.name", "Other");
+  run(other, "config", "user.email", "other@example.com");
+  put(other, "b.txt", "theirs\n");
+  run(other, "add", ".");
+  run(other, "commit", "-q", "-m", "theirs");
+  run(other, "push", "-q");
+
+  expect(await git.pull()).toMatchObject({ upstream: { ahead: 0, behind: 0 } });
+  expect(existsSync(path.join(root, "b.txt"))).toBe(true);
+
+  put(other, "b.txt", "theirs again\n");
+  run(other, "commit", "-q", "-am", "again");
+  run(other, "push", "-q");
+  put(root, "a.txt", "mine\n");
+  await git.stage([""]);
+  expect(await git.commit("mine")).toMatchObject({ upstream: { ahead: 1, behind: 0 } });
+  await expect(git.push(), "never forced").rejects.toThrow(/rejected|fetch first/);
+  await expect(git.pull()).rejects.toThrow(/must be merged/);
+  expect(await git.status()).toMatchObject({ files: [], upstream: { ahead: 1, behind: 1 } });
+  expect(run(remote, "log", "-1", "--format=%s", "main").trim()).toBe("again");
+});
+
+test("push and pull without a remote or a branch say what is missing", async () => {
+  const root = repo({ "a.txt": "1" });
+  const git = open(root);
+  await git.stage([""]);
+  await git.commit("c");
+  await expect(git.push()).rejects.toThrow(/no remote/);
+  await expect(git.pull()).rejects.toThrow(/does not follow/);
+  run(root, "checkout", "-q", "--detach");
+  await expect(git.push()).rejects.toThrow(/No branch/);
+});
+
+test("discard takes only the listed files, back to what is staged", async () => {
+  const { root, git } = await shared({ "a.txt": "one\n", "b.txt": "b\n", "gone.txt": "x\n", "[ab].txt": "star\n" });
+  const text = (name: string) => readFileSync(path.join(root, name), "utf8");
+  put(root, "a.txt", "staged\n");
+  await git.stage(["a.txt"]);
+  put(root, "a.txt", "later\n");
+  put(root, "b.txt", "changed\n");
+  put(root, "[ab].txt", "changed\n");
+  put(root, "dir/new.txt", "new\n");
+  put(root, "dir/keep.txt", "keep\n");
+  rmSync(path.join(root, "gone.txt"));
+  // Not one of the changed files: nothing at all is done.
+  for (const wrong of ["", ".", "dir", "../a.txt", ".git/config", "none.txt"]) {
+    await expect(git.discard(["a.txt", wrong]), wrong).rejects.toThrow();
+  }
+  expect(text("a.txt")).toBe("later\n");
+  const status = await git.discard(["a.txt", "gone.txt", "[ab].txt", "dir/new.txt"]);
+  expect(status.files).toEqual([
+    { path: "a.txt", index: "M", worktree: " " }, { path: "b.txt", index: " ", worktree: "M" }, { path: "dir/keep.txt", index: "?", worktree: "?" },
+  ]);
+  expect([text("a.txt"), text("b.txt"), text("[ab].txt"), text("gone.txt")]).toEqual(["staged\n", "changed\n", "star\n", "x\n"]);
+});
+
+test("a new repository can be started, but not inside another", async () => {
+  const root = tempDir({ "a.txt": "", "sub/b.txt": "" });
+  expect(await open(root).init()).toMatchObject({ isRepo: true, files: [{ path: "a.txt" }, { path: "sub/b.txt" }] });
+  await expect(open(path.join(root, "sub")).init()).rejects.toThrow(/already/);
 });
