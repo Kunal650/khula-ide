@@ -4,7 +4,7 @@ import { debounce } from "./lib/dom.ts";
 import { errorCode, errorText, rpc } from "./lib/rpc.ts";
 import { load, save } from "./lib/storage.ts";
 import { toast, toastError } from "./parts/toast.ts";
-import { clearSession, listenToSession, restoreSession } from "./session.ts";
+import { clearSession, listenToSession, restoreSession, trustChange } from "./session.ts";
 import { filesChanged, projectSwitched, reconnected, store } from "./state.ts";
 
 export const recentFolders = (): string[] => load<string[]>("recent", []);
@@ -33,7 +33,9 @@ export async function openProject(root: string): Promise<void> {
 
 export async function setTrust(trusted: boolean): Promise<void> {
   try {
-    const project = await rpc.call("project.trust", { trusted });
+    const answer = rpc.call("project.trust", { trusted });
+    trustChange.saved = answer.catch(() => {});
+    const project = await answer;
     store.set({ project });
     toast(trusted ? "Folder trusted. Commands, terminal and Git are on." : "Restricted mode is on.");
     await refreshGit();

@@ -68,7 +68,7 @@ export function sampleFiles() {
   }));
 }
 
-export async function startMock({ port = 0, project = null, trusted = false, hasKey = true, files = sampleFiles() } = {}) {
+export async function startMock({ port = 0, project = null, trusted = false, hasKey = true, trustMs = 0, files = sampleFiles() } = {}) {
   const token = randomUUID();
   const calls = [];
   const sockets = new Set();
@@ -267,7 +267,13 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       open = root;
       return info();
     },
-    "project.trust": ({ trusted: value }) => { needProject(); trust.set(open, value); return info(); },
+    "project.trust": async ({ trusted: value }) => {
+      needProject();
+      await new Promise((resolve) => setTimeout(resolve, trustMs));
+      trust.set(open, value);
+      calls.push({ method: "trust saved" });
+      return info();
+    },
     "project.setRules": (next) => { rules = next; return info(); },
     "fs.list": ({ path }) => {
       needProject();

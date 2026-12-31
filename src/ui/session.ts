@@ -77,8 +77,12 @@ export async function setMode(mode: AgentMode): Promise<void> {
   }
 }
 
+/** The last change of trust. The agent would refuse commands until the core has saved it. */
+export const trustChange: { saved: Promise<unknown> } = { saved: Promise.resolve() };
+
 /** Returns false when the message was not accepted, so the composer keeps the text. */
 export async function send(text: string): Promise<boolean> {
+  await trustChange.saved;
   try {
     let id = store.state.session?.id;
     if (!id) {

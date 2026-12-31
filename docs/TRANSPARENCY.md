@@ -24,7 +24,7 @@ token counts, tool calls and decisions, or export them as JSON.
 
 | | |
 |---|---|
-| Tested on Linux | More than 300 unit and integration tests; 16 flows through the window; a complete bug fix with approval, test run, MCP tool, language support and undo, in the browser, desktop and packaged versions |
+| Tested on Linux | More than 300 unit and integration tests; 17 flows through the window; a complete bug fix with approval, test run, MCP tool, language support and undo, in the browser, desktop and packaged versions |
 | Windows and macOS | GitHub runs the tests and the bug fix there on every change; [see the results](https://github.com/Kunal650/khula-ide/actions). No person has used Khula on them yet |
 | Tested only against local stand-ins | Both model connections, through the official SDKs. **No real model has been used yet** |
 | Not tested | Saving keys in a system keychain, screen readers, very large projects |
