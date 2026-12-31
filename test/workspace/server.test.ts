@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync } from "node:fs";
 import { request } from "node:http";
+import { networkInterfaces } from "node:os";
 import { connect } from "node:net";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -66,9 +67,13 @@ test("checks Host and Origin", async () => {
   }
 });
 
-test("listens on this machine only", async () => {
+test("listens on this machine only", async (context) => {
   const { server } = await startCore();
-  const socket = connect(server.port, "127.0.0.2");
+  // macOS answers on no other loopback address, so there the one that others would use.
+  const other = process.platform === "linux" ? "127.0.0.2"
+    : Object.values(networkInterfaces()).flat().find((address) => address?.family === "IPv4" && !address.internal)?.address;
+  if (!other) return context.skip();
+  const socket = connect(server.port, other);
   await expect(new Promise((resolve, reject) => socket.on("connect", resolve).on("error", reject))).rejects.toMatchObject({ code: "ECONNREFUSED" });
 });
 

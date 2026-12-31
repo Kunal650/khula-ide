@@ -25,7 +25,8 @@ test("reports changes, also in new folders, and ignores node_modules and .git", 
   writeFileSync(path.join(root, "new/deep/late.ts"), "x");
   await seen("new/deep/late.ts");
   renameSync(path.join(root, "new"), path.join(root, "moved"));
-  await seen("moved/deep/late.ts");
+  // One handle for the whole tree reports a moved folder, but not what is in it.
+  await seen(process.platform === "linux" ? "moved/deep/late.ts" : "moved");
   writeFileSync(path.join(root, "moved/deep/after.ts"), "x");
   await seen("moved/deep/after.ts");
   rmSync(path.join(root, "moved"), { recursive: true });

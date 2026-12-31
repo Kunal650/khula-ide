@@ -139,6 +139,15 @@ async function run(target) {
       await page.reload();
       await page.getByRole("log").getByText("Fixed: the total now counts quantities").waitFor();
     }
+    // A real shell. The sum is worked out by it, so that the typed text alone is not enough.
+    await page.getByTitle("Show or hide the terminal").click();
+    const screen = page.locator(".xterm-rows");
+    await until(async () => /[$#>%]/.test(await screen.innerText()), "the shell shows its prompt", 40_000);
+    await page.locator(".xterm-helper-textarea").focus();
+    await page.keyboard.type("echo $((6*7))khula");
+    await page.keyboard.press("Enter");
+    await until(async () => /42\s*khula/.test(await screen.innerText()), "the shell answers", 20_000);
+    await shoot("terminal");
     assert.deepEqual(problems, []);
   } catch (error) {
     await shoot("failure");

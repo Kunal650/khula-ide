@@ -18,7 +18,7 @@
     "test": "vitest run",
     "test:e2e": "npm run build && node test/e2e/run.mjs",
     "check": "npm run typecheck && npm test",
-    "postinstall": "node node_modules/electron/install.js || echo \"Electron was not downloaded: the browser version still works.\"",
+    "postinstall": "node scripts/postinstall.mjs",
     "test:ui": "npm run build && node test/ui/run.mjs",
     "package": "npm run build && electron-builder --publish never"
   },
