@@ -4,6 +4,7 @@ import type { Client, ClientHub } from "./clients.ts";
 import type { AgentDeps, AgentService } from "./interfaces.ts";
 import { applyToFiles, planFiles } from "./workspace/edits.ts";
 import { formatWithProject } from "./workspace/format.ts";
+import { Drafts } from "./drafts.ts";
 import { LanguageService } from "./lsp/index.ts";
 import { McpService } from "./mcp/index.ts";
 import { Project } from "./project.ts";
@@ -42,6 +43,7 @@ export class Core {
   #project: Project | null = null;
   /** Of the open project. Starts nothing by itself. */
   #language: LanguageService | null = null;
+  #drafts: Drafts | null = null;
   #opening: Promise<unknown> = Promise.resolve();
 
   constructor(options: CoreOptions) {
@@ -129,6 +131,7 @@ export class Core {
       this.#language?.stop(); // Again: a window may just have opened a file.
       this.#project = next;
       this.#language = language;
+      this.#drafts = new Drafts(this.#options.state.dataDir, root);
       this.#options.onProjectOpened?.(root);
       // Only a convenience: the folder is open, whether or not this can be saved.
       await this.#options.state.addRecentFolder(root).catch((error: unknown) => console.error("The list of recent folders could not be saved.", error));
@@ -312,6 +315,21 @@ export class Core {
     "mcp.save": ({ config, secrets }) => this.#mcp.save(config, secrets),
     "mcp.remove": ({ name }) => this.#mcp.remove(name),
     "mcp.reconnect": ({ name }) => this.#mcp.reconnect(name),
+
+    "draft.save": async ({ path, content, version }) => {
+      const { guard } = this.#open().files;
+      await this.#drafts!.save(guard.normalise(path), content, version);
+      return null;
+    },
+    "draft.drop": async ({ path }) => {
+      const { guard } = this.#open().files;
+      await this.#drafts!.drop(guard.normalise(path));
+      return null;
+    },
+    "draft.list": () => {
+      this.#open();
+      return this.#drafts!.list();
+    },
 
     "window.load": () => this.#options.state.windowMemory(),
     "window.save": async ({ key, value }) => {

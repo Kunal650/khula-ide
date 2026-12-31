@@ -1,6 +1,7 @@
 import { constants, closeSync, fstatSync, openSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import ignore, { type Ignore } from "ignore";
+import { isTempName } from "./atomic.ts";
 
 /** Folders that search and the watcher never enter, whatever .gitignore says. */
 export const SKIPPED_DIRS: ReadonlySet<string> = new Set([".git", "node_modules"]);
@@ -76,7 +77,7 @@ export function* walkFiles(root: string, forbidden: readonly string[], onStep: (
       if (level) levels = [...levels, level];
     }
     for (const entry of entries) {
-      if (entry.isFile() && !isIgnored(levels, base + entry.name)) yield base + entry.name;
+      if (entry.isFile() && !isTempName(entry.name) && !isIgnored(levels, base + entry.name)) yield base + entry.name;
     }
     for (const entry of entries) {
       if (!entry.isDirectory() || SKIPPED_DIRS.has(entry.name)) continue;

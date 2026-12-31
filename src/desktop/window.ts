@@ -65,7 +65,7 @@ export function createWindow(preload: string, ownOrigin: () => string | null): B
     const choice = dialog.showMessageBoxSync(window, {
       type: "warning",
       message: "There are unsaved changes.",
-      detail: "They are lost if you leave now.",
+      detail: "Khula keeps the text and brings it back when you open this folder again. It keeps no copy of files that usually hold passwords or keys.",
       buttons: ["Stay", "Leave without saving"],
       defaultId: 0,
       cancelId: 0,

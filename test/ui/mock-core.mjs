@@ -70,7 +70,7 @@ export function sampleFiles() {
   }));
 }
 
-export async function startMock({ port = 0, project = null, trusted = false, hasKey = true, tooWide = null, trustMs = 0, memory = {}, files = sampleFiles() } = {}) {
+export async function startMock({ port = 0, project = null, trusted = false, hasKey = true, tooWide = null, trustMs = 0, memory = {}, files = sampleFiles(), drafts = [] } = {}) {
   const token = randomUUID();
   const calls = [];
   const sockets = new Set();
@@ -479,6 +479,9 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     "mcp.remove": ({ name }) => { mcp = mcp.filter((server) => server.config.name !== name); emit("mcp.changed", mcp); return mcp; },
     "mcp.reconnect": ({ name }) => connectMcp(mcp.find((server) => server.config.name === name)),
 
+    "draft.save": (draft) => { drafts = [{ ...draft, at: now() }, ...drafts.filter((other) => other.path !== draft.path)]; return null; },
+    "draft.drop": ({ path }) => { drafts = drafts.filter((other) => other.path !== path); return null; },
+    "draft.list": () => structuredClone(drafts),
     "window.load": () => structuredClone(memory),
     "window.save": ({ key, value }) => { if (value === null) delete memory[key]; else memory[key] = value; return null; },
     "settings.models": ({ baseUrl }) => {

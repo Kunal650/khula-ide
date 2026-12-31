@@ -332,6 +332,15 @@ export interface SignatureHelp {
 }
 
 export type LanguageServerId = "typescript" | "python";
+/** Text of a file that was in an editor and not saved. */
+export interface Draft {
+  path: string;
+  content: string;
+  /** FileContent.version of the file that the text is based on, or "" when there was none. */
+  version: string;
+  at: string;
+}
+
 export interface LanguageServerStatus {
   server: LanguageServerId;
   state: "off" | "starting" | "ready" | "failed";
@@ -467,6 +476,11 @@ export interface Methods {
   "mcp.save": [{ config: McpServerConfig; secrets?: Record<string, string> }, McpServerState[]];
   "mcp.remove": [{ name: string }, McpServerState[]];
   "mcp.reconnect": [{ name: string }, McpServerState[]];
+
+  /** Keeps text that is not saved yet, outside the project. Does nothing for files that usually hold passwords or keys. */
+  "draft.save": [{ path: string; content: string; version: string }, null];
+  "draft.drop": [{ path: string }, null];
+  "draft.list": [Record<string, never>, Draft[]];
 
   /** What the window remembers between starts, such as its layout. Only for convenience: nothing here grants anything. */
   "window.load": [Record<string, never>, Record<string, unknown>];

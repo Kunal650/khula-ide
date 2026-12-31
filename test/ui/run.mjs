@@ -243,6 +243,47 @@ await flow("files: changes on disk and conflicts", { mock: opened }, async (page
   await until(() => mock.files.get("README.md")?.includes("again"), "the file is written back");
 });
 
+await flow("files: unsaved text comes back after a crash", { mock: opened }, async (page, mock) => {
+  page.on("dialog", (dialog) => void dialog.accept());
+  await openFromTree(page, "README.md");
+  await page.locator(".code-host:visible .view-lines").click();
+  await page.keyboard.type("lost? ");
+  await until(() => mock.lastCall("draft.save")?.content.includes("lost? "), "a copy is kept");
+  assert.equal(mock.files.get("README.md").includes("lost?"), false);
+  await page.reload();
+  await page.getByText("Your unsaved text in README.md is back.").first().waitFor();
+  await page.getByRole("tab", { name: "README.md, unsaved" }).waitFor();
+  assert.ok((await editorText(page)).includes("lost? "));
+  await shoot(page, "draft-back");
+
+  // Changed on disk meanwhile: the person chooses.
+  mock.files.set("README.md", "# Theirs\n");
+  await page.reload();
+  await page.getByText("This file changed on disk while you were editing it.").waitFor();
+  await button(page, "Keep mine").click();
+  await page.locator(".code-host:visible .view-lines").click();
+  await page.keyboard.press("Control+s");
+  await until(() => mock.files.get("README.md").includes("lost? "), "my text is saved");
+  await until(() => mock.lastCall("draft.drop")?.path === "README.md", "the copy is dropped");
+
+  // Closed without saving is meant: nothing comes back. A deleted file does.
+  await page.keyboard.type("no ");
+  await until(() => mock.lastCall("draft.save")?.content.includes("no "), "a copy is kept again");
+  await page.keyboard.press("Alt+w");
+  await button(page, "Close without saving").click();
+  await openFromTree(page, "AGENTS.md");
+  await page.locator(".code-host:visible .view-lines").click();
+  await page.keyboard.type("only copy ");
+  await until(() => mock.lastCall("draft.save")?.path === "AGENTS.md", "a copy is kept");
+  mock.files.delete("AGENTS.md");
+  await page.reload();
+  await page.getByText("This file was deleted on disk.").waitFor();
+  assert.ok((await editorText(page)).includes("only copy "));
+  assert.equal(await page.getByRole("tab").filter({ hasText: "README.md" }).count(), 0);
+  await button(page, "Save it again").click();
+  await until(() => mock.files.get("AGENTS.md")?.includes("only copy "), "the file is written back");
+});
+
 await flow("quick open, palette and search", { mock: opened }, async (page) => {
   await page.getByRole("treeitem", { name: "src" }).waitFor();
   await page.keyboard.press("Control+p");

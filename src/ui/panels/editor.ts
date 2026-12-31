@@ -36,6 +36,9 @@ interface FileTab {
   dirty: boolean;
   saving: boolean;
   autosave?: ReturnType<typeof setTimeout>;
+  draft?: ReturnType<typeof setTimeout>;
+  /** The core has a copy of text that is not saved. */
+  hasDraft?: boolean;
   /** What is on disk now, when it no longer fits the edited text. null: deleted. */
   conflict?: { disk: FileContent | null };
 }
@@ -129,7 +132,7 @@ async function readTab(path: string): Promise<FileTab | undefined> {
 }
 
 function watchModel(tab: FileTab): void {
-  tab.model.onDidChangeContent(() => { updateDirty(tab); autosaveSoon(tab); if (active === tab) lookForPlaces(); });
+  tab.model.onDidChangeContent(() => { updateDirty(tab); autosaveSoon(tab); draftSoon(tab); if (active === tab) lookForPlaces(); });
   follow(tab.path, tab.model);
 }
 
@@ -137,6 +140,7 @@ function updateDirty(tab: FileTab): void {
   const dirty = tab.model.getAlternativeVersionId() !== tab.savedAlternative;
   if (dirty === tab.dirty) return;
   tab.dirty = dirty;
+  if (!dirty) dropDraft(tab);
   renderTabs();
 }
 
@@ -260,12 +264,14 @@ function drop(tab: Tab): void {
     renderTabs();
     rememberTabs();
   }
+  if (tab.kind === "file") dropDraft(tab);
   dispose(tab);
 }
 
 function dispose(tab: Tab): void {
   if (tab.kind === "file") {
     clearTimeout(tab.autosave);
+    clearTimeout(tab.draft);
     tab.model.dispose();
   }
   if (tab.kind !== "diff") return;
@@ -308,6 +314,82 @@ function autosaveSoon(tab: FileTab): void {
     if (tab.saving || !rpc.ready) return autosaveSoon(tab);
     void saveTab(tab);
   }, AUTOSAVE_MS);
+}
+
+// ------------------------------------------ copies of what is not saved
+
+/** At most this much typing is lost when the power goes. */
+const DRAFT_MS = 800;
+const MAX_DRAFT = 9_000_000;
+
+function draftSoon(tab: FileTab): void {
+  tab.draft ??= setTimeout(() => keepDraft(tab), DRAFT_MS);
+}
+
+function keepDraft(tab: FileTab): void {
+  clearTimeout(tab.draft);
+  delete tab.draft;
+  if (!tab.dirty || !tabs.includes(tab) || tab.model.getValueLength() > MAX_DRAFT) return;
+  if (!rpc.ready) return; // Kept as soon as there is a connection again.
+  tab.hasDraft = true;
+  rpc.call("draft.save", { path: tab.path, content: text(tab.model), version: tab.version }).catch(() => {});
+}
+
+function dropDraft(tab: FileTab): void {
+  clearTimeout(tab.draft);
+  delete tab.draft;
+  if (!tab.hasDraft) return;
+  tab.hasDraft = false;
+  rpc.call("draft.drop", { path: tab.path }).catch(() => {});
+}
+
+/** Brings back what was not saved when Khula, the computer or the window ended. */
+async function restoreDrafts(): Promise<void> {
+  const mine = era;
+  const drafts = await rpc.call("draft.list", {}).catch(() => []);
+  if (!drafts.length || mine !== era) return;
+  const { monaco, modelUri } = await loadLib();
+  let first: FileTab | undefined;
+  let count = 0;
+  for (const draft of drafts) {
+    let disk: FileContent | null;
+    try {
+      disk = await rpc.call("fs.read", { path: draft.path });
+    } catch (error) {
+      if (errorCode(error) !== "not-found") continue; // The copy stays for the next time.
+      disk = null;
+    }
+    if (mine !== era) return;
+    if (disk?.content === draft.content) {
+      rpc.call("draft.drop", { path: draft.path }).catch(() => {});
+      continue;
+    }
+    let tab = fileTab(draft.path);
+    if (!tab && disk) tab = await readTab(draft.path);
+    if (mine !== era) return;
+    if (!tab && !disk) {
+      const uri = modelUri(draft.path);
+      monaco.editor.getModel(uri)?.dispose();
+      tab = { kind: "file", id: `file:${draft.path}`, path: draft.path, model: monaco.editor.createModel(draft.content, undefined, uri),
+        view: null, version: draft.version, savedAlternative: -1, dirty: false, saving: false };
+      watchModel(tab);
+      tabs.push(tab);
+    }
+    if (!tab || tab.dirty) continue; // Typed in already: that is newer.
+    replaceText(tab.model, draft.content);
+    tab.version = draft.version;
+    tab.hasDraft = true;
+    if (!disk) markUnsaved(tab);
+    else updateDirty(tab);
+    if (!disk || disk.version !== draft.version) tab.conflict = { disk };
+    count++;
+    first ??= tab;
+  }
+  if (!first) return;
+  renderTabs();
+  rememberTabs();
+  await activate(first, false);
+  toast(count === 1 ? `Your unsaved text in ${first.path} is back.` : `Your unsaved text in ${count} files is back.`);
 }
 
 /** Saves what is not saved, after a yes. False when something stays unsaved. */
@@ -462,6 +544,7 @@ function renderBar(): void {
   };
   const keep = (): void => {
     tab.version = disk?.version ?? "";
+    draftSoon(tab);
     settle();
     if (!disk) void saveTab(tab);
   };
@@ -680,6 +763,7 @@ export async function fileRenamed(from: string, to: string): Promise<void> {
   for (const tab of tabs) {
     if (tab.kind !== "file" || !inside(tab.path, from)) continue;
     const old = tab.model;
+    dropDraft(tab);
     tab.path = to + tab.path.slice(from.length);
     tab.id = `file:${tab.path}`;
     const uri = modelUri(tab.path);
@@ -688,6 +772,7 @@ export async function fileRenamed(from: string, to: string): Promise<void> {
     tab.model = monaco.editor.createModel(text(old), undefined, uri);
     tab.savedAlternative = dirty ? -1 : tab.model.getAlternativeVersionId();
     watchModel(tab);
+    if (dirty) draftSoon(tab);
     if (active === tab) codeEditor?.setModel(tab.model);
     old.dispose();
   }
@@ -765,7 +850,10 @@ export function editorPanel(): HTMLElement {
   rovingKeys(strip, "[role=tab]", "horizontal");
   filesChanged.on(onFilesChanged);
   store.watch((s) => [s.git], lookForPlaces);
-  reconnected.on(() => onFilesChanged([""]));
+  reconnected.on(() => {
+    onFilesChanged([""]);
+    for (const tab of tabs) if (tab.kind === "file") keepDraft(tab);
+  });
   projectSwitched.on(() => {
     era++;
     tabs.forEach(dispose);
@@ -773,13 +861,14 @@ export function editorPanel(): HTMLElement {
     restoring = true;
     showEmpty();
     restoring = false;
-    void restoreTabs();
+    if (store.state.project) void restoreTabs().then(restoreDrafts);
   });
   guards.mayLeaveProject = async () => {
     for (const tab of tabs.filter(isDirty)) if (!(await closeTab(tab))) return false;
     return true;
   };
   window.addEventListener("beforeunload", (event) => {
+    for (const tab of tabs) if (tab.kind === "file" && tab.draft) keepDraft(tab);
     if (tabs.some(isDirty)) event.preventDefault();
   });
   showEmpty();

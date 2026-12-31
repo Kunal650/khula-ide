@@ -151,6 +151,10 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "lsp.format": z.object({ path: filePath, content: document, tabSize: z.int().min(1).max(16), insertSpaces: z.boolean() }),
   "lsp.status": none,
 
+  "draft.save": z.object({ path: filePath, content: document, version: z.string().max(200) }),
+  "draft.drop": z.object({ path: filePath }),
+  "draft.list": none,
+
   "window.load": none,
   "window.save": z.object({
     key: z.string().min(1).max(5000),

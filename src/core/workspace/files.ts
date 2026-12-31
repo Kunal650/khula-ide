@@ -4,7 +4,7 @@ import { access, lstat, mkdir, open, readdir, rename, rm, stat } from "node:fs/p
 import path from "node:path";
 import { CoreError, type FileContent, type FileEntry } from "../../shared/protocol.ts";
 import type { Workspace } from "../interfaces.ts";
-import { isTempName, writeAtomic, whileInUse } from "./atomic.ts";
+import { dropStale, isTempName, writeAtomic, whileInUse } from "./atomic.ts";
 import { errnoOf, fsError } from "./errors.ts";
 import { isInside, PathGuard, type ResolvedPath } from "./paths.ts";
 import { Searcher } from "./search.ts";
@@ -76,6 +76,7 @@ export class ProjectFiles implements Workspace {
     const { relative, absolute } = await this.resolve(input);
     try {
       const entries = await readdir(absolute, { withFileTypes: true });
+      for (const { name } of entries) if (isTempName(name)) void dropStale(path.join(absolute, name));
       const shown = entries.filter((entry) => entry.name.toLowerCase() !== ".git" && !isTempName(entry.name));
       const result = await Promise.all(shown.map(async (entry): Promise<FileEntry> => {
         const child = relative ? `${relative}/${entry.name}` : entry.name;

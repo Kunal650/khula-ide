@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { open, rename, rm } from "node:fs/promises";
+import { lstat, open, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { errnoOf } from "./errors.ts";
@@ -9,6 +9,16 @@ const TEMP_NAME = /^\.khula-[0-9a-f]{12}\.tmp$/;
 /** True for the short-lived files that writeAtomic leaves next to its target. */
 export function isTempName(name: string): boolean {
   return TEMP_NAME.test(name);
+}
+
+const STALE_MS = 3_600_000;
+
+/** Removes what a crash left behind, but not what another Khula may be writing now. */
+export async function dropStale(temp: string): Promise<void> {
+  try {
+    const { mtimeMs } = await lstat(temp);
+    if (Date.now() - mtimeMs > STALE_MS) await rm(temp);
+  } catch { /* gone already, or not ours to remove */ }
 }
 
 /**
