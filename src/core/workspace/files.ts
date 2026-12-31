@@ -4,7 +4,7 @@ import { access, lstat, mkdir, open, readdir, rename, rm, stat } from "node:fs/p
 import path from "node:path";
 import { CoreError, type FileContent, type FileEntry } from "../../shared/protocol.ts";
 import type { Workspace } from "../interfaces.ts";
-import { isTempName, writeAtomic } from "./atomic.ts";
+import { isTempName, writeAtomic, whileInUse } from "./atomic.ts";
 import { errnoOf, fsError } from "./errors.ts";
 import { isInside, PathGuard, type ResolvedPath } from "./paths.ts";
 import { Searcher } from "./search.ts";
@@ -193,7 +193,7 @@ export class ProjectFiles implements Workspace {
         throw new CoreError("bad-request", `${target.relative} already exists.`);
       }
       await makeParents(target.absolute);
-      await rename(source.absolute, target.absolute);
+      await whileInUse(() => rename(source.absolute, target.absolute));
     } catch (error) {
       throw fsError(error, source.relative);
     }

@@ -4,6 +4,7 @@ import { expect, test } from "vitest";
 import { childEnv } from "../../src/core/child-env.ts";
 import { KeyRing } from "../../src/core/secrets.ts";
 import { DEFAULT_MODEL, StateStore } from "../../src/core/state.ts";
+import { whileInUse } from "../../src/core/workspace/atomic.ts";
 import { tempDir } from "./helpers.ts";
 
 test("child processes do not get keys or Khula's variables", () => {
@@ -66,4 +67,19 @@ test("an entered key wins over the environment, and removing it goes back", asyn
   expect(keys.get("anthropic")).toBe("from-environment");
   expect(saved).toEqual([["anthropic", "entered-key"], ["anthropic", ""]]);
   expect(new KeyRing().persisted).toBe(false);
+});
+
+test("on Windows, replacing a file that is in use for a moment is tried again", async () => {
+  let calls = 0;
+  const busy = (times: number, code = "EPERM") => async () => {
+    if (calls++ < times) throw Object.assign(new Error(code), { code });
+    return "done";
+  };
+  expect(await whileInUse(busy(3), "win32")).toBe("done");
+  expect(calls).toBe(4);
+  calls = 0;
+  await expect(whileInUse(busy(1, "ENOSPC"), "win32")).rejects.toThrow("ENOSPC");
+  await expect(whileInUse(busy(9), "linux")).rejects.toThrow("EPERM");
+  expect(calls).toBe(2);
+  await expect(whileInUse(busy(99), "win32")).rejects.toThrow("EPERM"); // A real missing permission.
 });

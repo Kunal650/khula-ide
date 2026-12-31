@@ -6,6 +6,7 @@ import {
   CoreError,
   type ActivityEntry, type AgentMode, type CheckpointFile, type SessionSummary, type TranscriptItem, type Usage,
 } from "../../shared/protocol.ts";
+import { whileInUse } from "../workspace/atomic.ts";
 import type { Message, ToolResult } from "../providers/types.ts";
 
 export interface Checkpoint extends CheckpointFile {
@@ -101,7 +102,7 @@ export async function writeAtomic(file: string, content: string | Uint8Array): P
   const temp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
   try {
     await writeFile(temp, content, { mode: 0o600, flush: true });
-    await rename(temp, file);
+    await whileInUse(() => rename(temp, file));
   } catch (error) {
     await rm(temp, { force: true });
     throw error;
