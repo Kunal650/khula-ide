@@ -2,6 +2,7 @@ import path from "node:path";
 import { text } from "node:stream/consumers";
 import { APP_NAME } from "../shared/protocol.ts";
 import { parseArgs, USAGE, UsageError } from "./args.ts";
+import { keyboard } from "./console.ts";
 import { type CoreHandle, startCore } from "./core.ts";
 import { connect } from "./rpc.ts";
 import { FAILED, runTask } from "./run.ts";
@@ -28,8 +29,8 @@ async function main(): Promise<number> {
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, onStop);
   // The reader of a pipe may stop early, as "head" does.
   for (const stream of [process.stdout, process.stderr]) stream.on("error", () => {});
-  const interactive = Boolean(process.stdin.isTTY && process.stderr.isTTY);
-  const screen = openScreen({ input: process.stdin, out: process.stdout, err: process.stderr }, interactive, onStop);
+  const input = process.stderr.isTTY ? keyboard() : null;
+  const screen = openScreen({ input: input ?? process.stdin, out: process.stdout, err: process.stderr }, input !== null, onStop);
   try {
     core = await startCore(() => screen.tell("The app could not be started, so its stored keys are not there. Only keys from the environment are used.", "warn"));
     if (stop.signal.aborted) return 130;

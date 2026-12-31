@@ -1,6 +1,10 @@
+import { closeSync, mkdtempSync, openSync, writeFileSync } from "node:fs";
+import { devNull, tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { parseArgs, UsageError } from "../../src/cli/args.ts";
 import { questionFor, replyFrom } from "../../src/cli/ask.ts";
+import { isRedirected } from "../../src/cli/console.ts";
 import type { Api } from "../../src/cli/rpc.ts";
 import { runTask, type Screen } from "../../src/cli/run.ts";
 import { exact, oneLine, shown } from "../../src/cli/text.ts";
@@ -97,6 +101,16 @@ function screenWith(answers: string[] | null) {
   return { screen, out, told };
 }
 const ARGS = { task: "go", folder: "/p", mode: "ask", resume: false } as const;
+
+test("a file as input is never replaced by the keyboard", () => {
+  const file = path.join(mkdtempSync(path.join(tmpdir(), "khula-test-")), "input");
+  writeFileSync(file, "y\n");
+  for (const [name, expected] of [[file, true], [devNull, false]] as const) {
+    const fd = openSync(name, "r");
+    expect(isRedirected(fd)).toBe(expected);
+    closeSync(fd);
+  }
+});
 
 describe("a run", () => {
   const asks = async (core: Parameters<Parameters<typeof fake>[0]["turn"]>[0]) => {

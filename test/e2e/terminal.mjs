@@ -49,7 +49,7 @@ export async function runTerminal(root) {
     const answer = async (question, line) => {
       const end = Date.now() + 60_000;
       const seen = () => stripVTControlCharacters(output.slice(read));
-      while (!(question.test(seen()) && /sent to the agent\.\)[\s\S]*\? /.test(seen().slice(seen().search(question))))) {
+      while (!(question.test(seen()) && /sent to the agent\.\)\s*\?/.test(seen().slice(seen().search(question))))) {
         assert.ok(Date.now() < end && code === null, `No question like ${question} (exit code ${code}):\n${stripVTControlCharacters(output)}`);
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -70,6 +70,25 @@ export async function runTerminal(root) {
     assert.match(output, /Fixed: the total now counts quantities/);
     assert.equal(await readFile(file, "utf8"), `${FIXED}\n`);
     assert.match(await readFile(path.join(env.KHULA_DATA_DIR, "projects.json"), "utf8"), /"allow": \[\s*"node --test"/);
+    model.close();
+  }
+
+  // In a terminal, but with a file as input: the file is not a person either.
+  {
+    const { project, file, model, env } = await setUp("file", false);
+    const [input, script] = [path.join(dir, "file", "yes.txt"), path.join(dir, "file", WINDOWS ? "run.cmd" : "run.sh")];
+    await writeFile(input, "y\n".repeat(20));
+    const line = `${[command, ...first].map((part) => `"${part}"`).join(" ")} run "Fix it" < "${input}"`;
+    await writeFile(script, WINDOWS ? `@${line}\r\n@exit %errorlevel%\r\n` : `${line}\n`);
+    const terminal = spawnInTerminal(WINDOWS ? "cmd.exe" : "sh", WINDOWS ? ["/d", "/c", script] : [script], { cwd: project, env, cols: 400, rows: 60 });
+    let output = "";
+    terminal.onData((data) => { output += data; });
+    const code = await Promise.race([
+      new Promise((resolve) => terminal.onExit(({ exitCode }) => resolve(exitCode))),
+      new Promise((resolve) => setTimeout(resolve, 60_000, "still running")),
+    ]);
+    assert.equal(code, 3, stripVTControlCharacters(output));
+    assert.equal(await readFile(file, "utf8"), `${BROKEN}\n`);
     model.close();
   }
 

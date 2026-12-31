@@ -1016,8 +1016,8 @@ await flow("agent: what helpers do is shown while they do it", { mock: opened },
   assert.equal(await steps.getByRole("listitem").count(), 2);
   await shoot(page, "helpers-dark");
   [...mock.sessions.values()].find((s) => s.running).helpersDone = true;
-  await page.getByText("Both have reported.").waitFor();
-  assert.equal(await steps.count(), 0);
+  await page.getByText("Both have reported.").first().waitFor();
+  await steps.waitFor({ state: "detached" });
   await page.getByText("Ask helpers: Prices; Tests").click();
   await page.getByText("They are added up in src/price.ts:3.").waitFor();
 });
