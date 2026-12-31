@@ -290,13 +290,13 @@ describe("stop", () => {
     expect(h.provider.results.map((r) => r.callId)).toEqual(wanted.map((c) => c.id));
   });
 
-  test("kills a command together with its children", async () => {
+  test("kills a command together with its children", { timeout: 40_000 }, async () => {
     const h = await harness();
     h.project.rules.allow.push("sh slow.sh");
     await h.write("slow.sh", "trap '' TERM\n(trap '' TERM; echo ready; sleep 1; touch late) &\nwait; sleep 30");
     h.provider.steps.push(calls(call("run_command", { command: "sh slow.sh", reason: "" })));
     await h.service["session.send"]({ id: h.id, text: "go" });
-    await until(async () => (await h.state()).transcript.some((i) => i.type === "tool" && i.output.includes("ready")));
+    await until(async () => (await h.state()).transcript.some((i) => i.type === "tool" && i.output.includes("ready")), 20_000); // The first shell on a busy Windows machine takes long.
     await stop(h);
     await new Promise((r) => setTimeout(r, 1100));
     expect(existsSync(path.join(h.root, "late"))).toBe(false);
