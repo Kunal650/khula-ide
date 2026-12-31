@@ -73,6 +73,8 @@
 .card-warning { display: flex; gap: 8px; padding: 8px 10px; border-radius: 6px; background: var(--clay-soft); overflow-wrap: anywhere; }
 .card-warning .icon { color: var(--clay); margin-top: 2px; }
 .card-warning > div { min-width: 0; }
+.card-warning p + .row { margin-top: 8px; }
+.card-warning a.button { text-decoration: none; }
 .card-actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .deny-box { display: flex; gap: var(--s2); align-items: flex-end; }
 .card-path { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; overflow-wrap: anywhere; }

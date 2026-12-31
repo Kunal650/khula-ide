@@ -8,7 +8,7 @@ and checks its work. Nothing changes until you approve it, everything it sends
 or does is in a log you can read, and one button undoes its edits: those of the
 last request, or all of them.
 
-> **Status: early alpha (0.7).** It works end to end in our tests. The tests use a
+> **Status: early alpha (0.8).** It works end to end in our tests. The tests use a
 > scripted stand-in for the model. Real models have done two small tasks: Gemini on
 > Windows, and Qwen 3.5 on an ordinary processor with the network off. More runs are needed. See
 > [what is tested](docs/TRANSPARENCY.md#what-has-and-has-not-been-tested).
@@ -24,13 +24,15 @@ last request, or all of them.
 - **Servers and watchers**: the agent can start one, read its output and stop it. You see what runs and can stop it too
 - **Attachments**: paste, drop or attach text files and, for models that accept them, screenshots
 - **Web pages**: the agent can read a page, such as documentation. You see the address first and allow it once or for that site
+- **Helpers**: for a wide question the agent can send up to four helpers to read different parts of the project at the same time. They cannot change anything, and you see what each one does
+- **Terminal**: `khula run "fix the failing test"` does the same work without the window, with the same questions and rules
 - **Skills**: instructions for a kind of task, in the common `SKILL.md` form. The agent reads one when it fits, or when you begin a message with `/name`
 - **Commands after edits**: have your formatter or linter run on each file the agent changes; it is told what they say
 - **Unsaved text is kept**: after a crash or a power cut it is back in its tab
 - **Notifications**: when the agent needs your answer or has finished while you are in another window
 - **Three modes**: *Ask* before every change (the default), *Plan* first, or *Auto-edit*
 - **Review**: accept or reject each change in an edit separately, with hidden characters made visible
-- **MCP tools**: connect local or remote MCP servers; the agent asks before it uses a tool
+- **MCP tools**: connect local or remote MCP servers, and sign in with your browser where one asks for it; the agent asks before it uses a tool
 - **Passwords and keys**: files such as `.env` or a private key are read only after you say yes, in every mode, and are left out of the agent's searches
 - **Undo**: takes back the last request, or every edit of the agent (not the side effects of commands)
 - **Your model**: Claude with your own key, or any OpenAI-compatible server, including local ones such as Ollama and LM Studio. Save several and switch between them in the chat
@@ -96,9 +98,36 @@ description: How to publish a new version of this project
 
 Yours are in `~/.agents/skills` or `~/.claude/skills`. A project you trust can bring its own in the same folders.
 
+## In a terminal
+
+Khula's own terminal knows the command `khula`:
+
+```sh
+khula run "Why does the total come out wrong?"
+khula run --mode plan --folder ../shop "Add a discount code"
+khula run - < task.md            # the task is in a file
+khula run --continue "Now add a test"
+```
+
+In another terminal, use its full path: `C:\Program Files\Khula\resources\bin\khula.cmd` on Windows,
+`/Applications/Khula.app/Contents/Resources/bin/khula` on macOS. The AppImage does not have it. From source, it is `node dist/core/cli.js run`
+after `npm run build`.
+
+The model, keys, rules and trusted folders are those of the app. Where the app cannot run, such as on a server without a
+screen, set `ANTHROPIC_API_KEY`, or `OPENAI_API_KEY` and `OPENAI_BASE_URL`. If nobody is there to answer, such as in a script,
+everything that needs a yes is refused. The agent's words go to standard output and the rest to standard error.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Finished |
+| 1 | Failed or stopped |
+| 2 | The command was written wrongly |
+| 3 | Finished, but something was refused because nobody could answer |
+| 130 | You pressed Ctrl+C |
+
 ## Not there yet
 
-- Sign-in (OAuth) for remote MCP servers, the Agent Client Protocol and subagents
+- The Agent Client Protocol, and a sandbox for commands
 - Extensions
 - Signed installers
 

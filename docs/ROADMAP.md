@@ -9,4 +9,4 @@ Each stage starts when the one before it passes its exit test.
 4. **Version 1.** Accessibility checked by people who use screen readers, performance measured on ordinary computers, and no open
    security issue rated high or critical.
 
-Later candidates: Agent Client Protocol, extensions from Open VSX, subagents.
+Later candidates: Agent Client Protocol, extensions from Open VSX, a sandbox for commands.

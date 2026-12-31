@@ -15,7 +15,9 @@ Desktop shell (src/desktop): opens the window, runs the core, keeps the keys
 ```
 
 The core is a separate process so that the editor stays responsive, and so that
-other clients, such as a command line, can use the same agent later.
+other clients can use the same agent. The command line (`src/cli`) is one: it starts a core of its own and talks to it over a
+private channel instead of a WebSocket. With the installed app that core runs in Khula without a window, because only the app can
+decrypt the keys.
 
 ## One turn
 
@@ -39,6 +41,12 @@ The desktop shell finds updates (`desktop/release.ts`): it reads the list of rel
 numbers and sizes from it, builds the addresses itself, and compares the file with `SHA256SUMS.txt`.
 
 Skills (`agent/skills.ts`) are looked for at each turn. The model gets their names and descriptions, and the text when it asks.
+
+Helpers (`agent/helpers.ts`) are short conversations with the same model, a few reading tools and no way to ask you something. The
+agent gets only their reports. Their steps and requests are in the activity log and count towards the spending limit.
+
+A sign-in to an MCP server (`mcp/oauth.ts`) follows its specification: OAuth 2.1 with PKCE, through your browser and a
+listener on 127.0.0.1. The token is renewed when it runs out; Khula never opens a sign-in by itself.
 
 Web pages are read by the core itself (`web/page.ts`): it checks each address that a name leads to before it connects to it.
 

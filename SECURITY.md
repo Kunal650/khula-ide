@@ -18,9 +18,15 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
   data out. Khula sends no cookies, follows a redirect only within the same site, and refuses addresses
   in your own network. A page is given to the model as text.
 - **Skills.** Those of a project count only when you trust it, and cannot take the place of one of yours. A skill gives no permission.
+- **Helpers.** They can only read, never files that usually hold passwords or keys, and cannot start helpers of their own.
+- **The terminal.** `khula run` uses the same checks. Only a typed yes allows a step, and keys pressed before the question
+  appeared do not count. Without a person at the terminal, what needs a yes is refused.
 - **MCP servers.** Only you can add one; a project cannot. Every tool call shows its full
   input and waits for approval, unless you always allow that tool. Secrets are tied to
   the exact command or address you entered them for.
+- **Signing in to an MCP server.** You see which site the server sends you to before it opens. Khula listens on 127.0.0.1 only
+  while you sign in, checks that the answer belongs to that sign-in, and sends the token to that server alone. It is kept
+  like a key: encrypted by the desktop app, in memory only in the browser version.
 - **Hidden text.** Invisible and direction-changing characters are shown in
   commands and diffs.
 - **Other websites.** The local server listens on 127.0.0.1 only, checks the Host
@@ -67,7 +73,7 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 - **Files you attach are sent whole.** Khula asks first when the name or a private key in it suggests a secret, and
   notices nothing else.
 - **The spending limit is an estimate.** It uses Khula's price list, is checked before each request and so can be
-  passed by one, and does nothing for a model whose price is not known. Set a limit at your provider as well.
+  passed by one, or by one for each helper at work, and does nothing for a model whose price is not known. Set a limit at your provider as well.
 - **Your model provider sees what is sent.** The activity log shows which files, and how many images.
 
 Session history, including file contents the agent read and what you attached, is stored unencrypted in
