@@ -83,6 +83,11 @@ button.branch:hover { background: var(--hover); }
 .git-name { white-space: nowrap; }
 .git-file small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-state { width: 14px; flex: none; text-align: center; font: 600 12px/1.5 var(--mono); color: var(--clay); }
+.git-operation { margin: 0 var(--s3) var(--s3); padding: var(--s3); border-radius: 8px; background: var(--clay-soft); }
+.git-operation ul { margin: var(--s2) -6px; }
+.git-operation .row { margin-top: var(--s2); }
+.git-conflict .git-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.git-conflict .link { flex: none; padding: 2px 5px; }
 .git-new, .git-added { color: var(--added); }
 .git-deleted, .git-in { color: var(--danger); }
 
@@ -109,6 +114,10 @@ button.branch:hover { background: var(--hover); }
 .conflict-bar { background: var(--clay-soft); color: var(--ink); font-size: 13px; }
 .conflict-bar > .icon { color: var(--clay); }
 .conflict-bar > span { flex: 1 1 180px; }
+.merge-current { background: color-mix(in srgb, var(--added) 18%, transparent); }
+.merge-incoming { background: color-mix(in srgb, var(--clay) 18%, transparent); }
+.merge-name-current { box-shadow: inset 0 -6px color-mix(in srgb, var(--added) 45%, transparent); }
+.merge-name-incoming { box-shadow: inset 0 -6px color-mix(in srgb, var(--clay) 45%, transparent); }
 .editor-empty { min-height: 100%; display: grid; align-content: center; justify-items: center; gap: var(--s4); padding: var(--s5); color: var(--ink-2); }
 .hint { display: flex; justify-content: space-between; align-items: center; gap: var(--s5); width: 280px; max-width: 100%; padding: 6px 10px; border-radius: 6px; }
 .hint:hover { background: var(--hover); color: var(--ink); }
@@ -153,4 +162,12 @@ button.status-item:hover { background: var(--hover); color: var(--ink); }
 .log-model-response .log-kind { color: var(--accent); }
 .log-error .log-kind { color: var(--danger); }
 .log-summary { overflow-wrap: anywhere; }
+.log-summary .ref { display: inline-block; margin-left: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; font-size: 11px; color: var(--ink-2); }
+[aria-label="Git history"] .log-entry summary { grid-template-columns: 88px minmax(0, 1fr) minmax(0, 150px); }
+[aria-label="Git history"] .log-kind { font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit-id { color: var(--ink-3); font-size: 12px; padding: 0 4px; }
+.commit-files { margin: var(--s2) 0 var(--s4); }
+.commit-files .git-file { width: 100%; text-align: left; }
+.commit-files .git-file:hover { background: var(--hover); }
+.history-more { margin-top: var(--s4); }
 .log-detail pre { margin: 0 0 var(--s3); padding: var(--s3); border-radius: 6px; background: var(--frame); max-height: 420px; overflow: auto; font-size: 12px; }

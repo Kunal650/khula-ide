@@ -6,6 +6,7 @@ import { errorCode, rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { confirmDanger } from "../parts/dialog.ts";
 import { openMenu } from "../parts/menu.ts";
+import { openHistory } from "./history.ts";
 import { attempt, toastError } from "../parts/toast.ts";
 import { filesChanged, projectSwitched, reconnected, store } from "../state.ts";
 import { fileDeleted, fileRenamed, openFile, ownChange } from "./editor.ts";
@@ -200,6 +201,7 @@ function menuFor(entry: FileEntry, at: { x: number; y: number }): void {
     ...(entry.type === "file" ? [{ label: "Open", run: () => void openFile(entry.path) }] : []),
     { label: "New file", run: () => void startNew("file") },
     { label: "New folder", run: () => void startNew("dir") },
+    ...(entry.type === "file" && store.state.git?.isRepo ? [{ label: "Show history", run: () => openHistory(entry.path) }] : []),
     { label: "Copy path", run: () => void attempt(() => navigator.clipboard.writeText(entry.path)) },
     { label: "Rename", shortcut: "F2", run: () => startRename(entry) },
     { label: "Delete", shortcut: "Del", danger: true, run: () => void remove(entry) },

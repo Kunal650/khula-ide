@@ -5,6 +5,8 @@ const none = z.object({});
 const filePath = z.string().max(4096);
 const id = z.string().min(1).max(200);
 const text = z.string().max(2_000_000);
+/** Only a full id: any other text could be an option or an expression for Git. */
+const commit = z.string().regex(/^([0-9a-f]{40}|[0-9a-f]{64})$/, "Not the id of a commit.");
 const provider = z.enum(["anthropic", "openai-compatible"]);
 const size = z.int().min(1).max(1000);
 const paths = z.array(filePath).min(1).max(100_000);
@@ -104,7 +106,13 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "git.branches": none,
   "git.switch": z.object({ name: z.string().min(1).max(250), create: z.boolean() }),
   "git.push": none,
-  "git.pull": none,
+  "git.pull": z.object({ merge: z.boolean().optional() }),
+  "git.log": z.object({ path: filePath.optional(), skip: z.int().min(0).max(10_000_000).optional() }),
+  "git.show": z.object({ id: commit }),
+  "git.commitDiff": z.object({ id: commit, path: filePath }),
+  "git.take": z.object({ path: filePath, side: z.enum(["current", "incoming"]) }),
+  "git.continue": none,
+  "git.abort": none,
   "git.discard": z.object({ paths }),
 
   "terminal.create": z.object({ cols: size, rows: size }),

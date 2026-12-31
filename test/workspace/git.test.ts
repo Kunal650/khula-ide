@@ -4,6 +4,9 @@ import { expect, onTestFinished, test } from "vitest";
 import { childEnv } from "../../src/core/child-env.ts";
 import { ProjectFiles } from "../../src/core/workspace/files.ts";
 import { Git, NO_REPO, parseStatus } from "../../src/core/workspace/git.ts";
+import { findConflicts, isConflict } from "../../src/shared/git.ts";
+import type { GitCommit } from "../../src/shared/protocol.ts";
+import { paramSchemas } from "../../src/core/schemas.ts";
 import { git as run, initRepo, put, tempDir } from "./helpers.ts";
 
 function open(root: string): Git {
@@ -27,7 +30,7 @@ test("a folder without a repository", async () => {
 test("a repository without commits: stage, unstage, diff, commit", async () => {
   const root = repo({ "a.txt": "one\n" });
   const git = open(root);
-  expect(await git.status()).toEqual({ isRepo: true, branch: "main", upstream: null, files: [{ path: "a.txt", index: "?", worktree: "?" }] });
+  expect(await git.status()).toEqual({ isRepo: true, branch: "main", upstream: null, files: [{ path: "a.txt", index: "?", worktree: "?" }], operation: null });
   expect(await git.diff("a.txt", false)).toEqual({ before: "", after: "one\n" });
   expect((await git.stage(["a.txt"])).files).toEqual([{ path: "a.txt", index: "A", worktree: " " }]);
   expect(await git.diff("a.txt", true)).toEqual({ before: "", after: "one\n" });
@@ -93,7 +96,7 @@ test("detached HEAD, binary files and errors", async () => {
   await git.stage([""]);
   await git.commit("c");
   run(root, "checkout", "-q", "--detach");
-  expect(await git.status()).toEqual({ isRepo: true, branch: null, upstream: null, files: [] });
+  expect(await git.status()).toEqual({ isRepo: true, branch: null, upstream: null, files: [], operation: null });
   await expect(git.diff("b.bin", true)).rejects.toThrow(/binary/);
   await expect(git.stage(["missing"])).rejects.toMatchObject({ code: "failed" });
   await expect(git.stage([])).rejects.toMatchObject({ code: "bad-request" });
@@ -218,4 +221,116 @@ test("a new repository can be started, but not inside another", async () => {
   const root = tempDir({ "a.txt": "", "sub/b.txt": "" });
   expect(await open(root).init()).toMatchObject({ isRepo: true, files: [{ path: "a.txt" }, { path: "sub/b.txt" }] });
   await expect(open(path.join(root, "sub")).init()).rejects.toThrow(/already/);
+});
+
+/** Two branches that change the same line of a.txt; "other" also deletes gone.txt, which main changes. */
+function diverged(): string {
+  const root = repo({ "a.txt": "top\nold\nend\n", "gone.txt": "old\n", "calm.txt": "same\n" });
+  const commit = (message: string) => { run(root, "add", "-A"); run(root, "commit", "-qm", message); };
+  commit("base");
+  run(root, "switch", "-qc", "other");
+  put(root, "a.txt", "top\ntheirs\nend\n");
+  rmSync(path.join(root, "gone.txt"));
+  commit("other");
+  run(root, "switch", "-q", "main");
+  put(root, "a.txt", "top\nmine\nend\n");
+  put(root, "gone.txt", "changed\n");
+  commit("mine");
+  run(root, "branch", "-q", "--set-upstream-to=other");
+  return root;
+}
+
+test("a merge that Git cannot finish: take a side, or edit, then finish", async () => {
+  const root = diverged();
+  const git = open(root);
+  await expect(git.continue()).rejects.toThrow(/nothing to finish/);
+  await expect(git.abort()).rejects.toThrow(/nothing to stop/);
+  const status = await git.pull(true);
+  expect(status.operation).toBe("merge");
+  expect(status.files.filter(isConflict).map((f) => f.path).sort()).toEqual(["a.txt", "gone.txt"]);
+  const text = readFileSync(path.join(root, "a.txt"), "utf8");
+  expect(findConflicts(text.split("\n"))).toMatchObject([{ start: 2, middle: 4, end: 6, current: "HEAD" }]);
+  await expect(git.continue()).rejects.toThrow(/still in conflict/);
+  await expect(git.take("calm.txt", "incoming")).rejects.toThrow(/not in conflict/);
+  await expect(git.take(".", "incoming")).rejects.toThrow(/not in conflict/);
+  await git.take("gone.txt", "incoming"); // Which deleted it.
+  expect(existsSync(path.join(root, "gone.txt"))).toBe(false);
+  await git.take("a.txt", "incoming");
+  expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("top\ntheirs\nend\n");
+  expect(await git.continue()).toMatchObject({ operation: null, files: [], upstream: { behind: 0 } });
+  expect(run(root, "log", "-1", "--format=%P").trim().split(" ")).toHaveLength(2);
+});
+
+test("a merge can be given up, and the other side can be kept", async () => {
+  const root = diverged();
+  const git = open(root);
+  await git.pull(true);
+  await git.take("gone.txt", "current");
+  expect(readFileSync(path.join(root, "gone.txt"), "utf8")).toBe("changed\n");
+  expect(await git.abort()).toMatchObject({ operation: null, files: [] });
+  expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("top\nmine\nend\n");
+});
+
+test("a merge does not touch files with changes that are not committed", async () => {
+  const root = diverged();
+  put(root, "a.txt", "not committed\n");
+  await expect(open(root).pull(true)).rejects.toThrow(/overwritten by merge/);
+  expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("not committed\n");
+});
+
+test("a rebase goes on from conflict to conflict", async () => {
+  const root = diverged();
+  const git = open(root);
+  expect(() => run(root, "rebase", "other")).toThrow();
+  const status = await git.status();
+  expect(status).toMatchObject({ operation: "rebase", branch: null });
+  for (const file of status.files.filter(isConflict)) await git.take(file.path, "incoming");
+  expect(await git.continue()).toMatchObject({ operation: null, branch: "main" });
+  expect(readFileSync(path.join(root, "a.txt"), "utf8")).toBe("top\nmine\nend\n");
+});
+
+test("history: commits, their files, and one file before and after", async () => {
+  const root = repo();
+  const git = open(root);
+  expect(await git.log()).toEqual({ commits: [], more: false });
+  put(root, "a.txt", "1\n");
+  put(root, "sub/b.txt", "b\n");
+  await git.stage([""]);
+  await git.commit("First, with a comma\n\nAnd more.");
+  put(root, "a.txt", "2\n");
+  await git.stage([""]);
+  await git.commit("Second");
+  run(root, "tag", "v1");
+  const { commits, more } = await git.log();
+  expect(more).toBe(false);
+  expect(commits.map((c) => c.subject)).toEqual(["Second", "First, with a comma"]);
+  expect(commits[0]!.refs).toEqual(["HEAD -> main", "tag: v1"]);
+  const [second, first] = commits as [GitCommit, GitCommit];
+  expect(await git.show(second.id)).toEqual({ message: "Second", files: [{ path: "a.txt", state: "M" }], others: 0 });
+  expect(await git.show(first.id)).toEqual({
+    message: "First, with a comma\n\nAnd more.", files: [{ path: "a.txt", state: "A" }, { path: "sub/b.txt", state: "A" }], others: 0,
+  });
+  expect(await git.commitDiff(second.id, "a.txt")).toEqual({ before: "1\n", after: "2\n" });
+  expect(await git.commitDiff(first.id, "a.txt")).toEqual({ before: "", after: "1\n" });
+  expect((await git.log("sub/b.txt")).commits.map((c) => c.id)).toEqual([first.id]);
+  // A project in a subfolder sees its own part.
+  const sub = open(path.join(root, "sub"));
+  expect((await sub.log()).commits.map((c) => c.id)).toEqual([first.id]);
+  expect(await sub.show(first.id)).toMatchObject({ files: [{ path: "b.txt", state: "A" }], others: 1 });
+  expect(await sub.commitDiff(first.id, "b.txt")).toEqual({ before: "", after: "b\n" });
+  await expect(sub.commitDiff(first.id, "../a.txt")).rejects.toThrow(/outside/i);
+});
+
+test("only the id of a commit gets through to Git", () => {
+  const schema = paramSchemas["git.show"];
+  for (const id of ["HEAD", "--output=/tmp/x", "a".repeat(39), `${"a".repeat(40)} `, `${"a".repeat(40)}^`, `${"a".repeat(40)}\n`]) expect(schema.safeParse({ id }).success, id).toBe(false);
+  expect(schema.safeParse({ id: "a".repeat(40) }).success).toBe(true);
+});
+
+test("conflict markers are told from text that looks like them", () => {
+  const at = (text: string) => findConflicts(text.split("\n")).map(({ start, base, middle, end }) => [start, base, middle, end]);
+  expect(at("<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x")).toEqual([[1, null, 3, 5]]);
+  expect(at("<<<<<<< HEAD\r\na\r\n||||||| 123\r\no\r\n=======\r\n>>>>>>> x\r\n")).toEqual([[1, 3, 5, 6]]);
+  expect(at("Title\n=======\n>>>>>>> quoted\n<<<<<<<< eight\n")).toEqual([]);
+  expect(at("<<<<<<< never closed\n<<<<<<< HEAD\n=======\n>>>>>>> x")).toEqual([[2, null, 3, 4]]);
 });

@@ -18,6 +18,7 @@ import { focusComposer, mentionCurrent } from "./panels/composer.ts";
 import { activePath, closeTab, focusEditor, hasActiveFile, openFile, saveActive, stepTab } from "./panels/editor.ts";
 import { newFile, revealInTree } from "./panels/files.ts";
 import { openBranches, sync } from "./panels/git.ts";
+import { followHistory, openHistory } from "./panels/history.ts";
 import { openSettings } from "./panels/settings.ts";
 import { connectionBar } from "./panels/statusbar.ts";
 import { create as createTerminal, toggleTerminalReader } from "./panels/terminal.ts";
@@ -85,6 +86,8 @@ register(
   command("show-search", "Search in files", () => showView("search"), { keys: "Mod+Shift+F", enabled: hasProject }),
   command("show-git", "Show Git", () => showView("git"), { keys: "Mod+Shift+G", enabled: hasProject }),
   command("branches", "Git: switch or create a branch", openBranches, { enabled: hasRepo }),
+  command("git-history", "Git: show the history", () => openHistory(), { enabled: hasRepo }),
+  command("file-history", "Git: show the history of the open file", () => openHistory(activePath()), { enabled: () => hasRepo() && hasActiveFile() }),
   command("git-push", "Git: push", () => { showView("git"); void sync("git.push"); }, { enabled: hasRepo }),
   command("git-pull", "Git: pull", () => { showView("git"); void sync("git.pull"); }, { enabled: hasRepo }),
   command("toggle-side", "Show or hide the side panel", () => toggleSide(), { keys: "Mod+B", enabled: hasProject }),
@@ -115,6 +118,7 @@ mountToasts();
 mountLiveRegions();
 listenForShortcuts();
 followActivity();
+followHistory();
 askTrustWhenNeeded();
 startApp();
 void checkAtStart();

@@ -45,6 +45,26 @@ export interface GitStatus {
   /** The branch on a remote that this one follows, as of the last fetch. */
   upstream: { name: string; ahead: number; behind: number; gone: boolean } | null;
   files: GitFile[];
+  /** Begun, and not finished: usually because files are in conflict. */
+  operation: GitOperation | null;
+}
+export type GitOperation = "merge" | "rebase" | "cherry-pick" | "revert";
+
+export interface GitCommit {
+  id: string;
+  /** The first line of the message. */
+  subject: string;
+  author: string;
+  at: string;
+  /** Branches and tags that point to it, such as "HEAD -> main" and "tag: v1". */
+  refs: string[];
+}
+export interface GitCommitDetail {
+  message: string;
+  /** Compared with the first parent. `state`: a letter as in GitFile. */
+  files: { path: string; state: string }[];
+  /** How many more files changed: outside the project folder, or past the limit. */
+  others: number;
 }
 
 /**
@@ -382,8 +402,22 @@ export interface Methods {
   "git.switch": [{ name: string; create: boolean }, GitStatus];
   /** Never forces. A branch that follows nothing is put on the remote and follows it from then on. */
   "git.push": [Record<string, never>, GitStatus];
-  /** Only fast-forwards, so it never leaves a merge half done. */
-  "git.pull": [Record<string, never>, GitStatus];
+  /**
+   * Fails with "conflict" when both sides have new commits, unless `merge` is
+   * set. Then it merges them, which can end with files in conflict.
+   */
+  "git.pull": [{ merge?: boolean }, GitStatus];
+  /** The newest first, 50 at a time. `path`: only commits that changed it. */
+  "git.log": [{ path?: string; skip?: number }, { commits: GitCommit[]; more: boolean }];
+  "git.show": [{ id: string }, GitCommitDetail];
+  /** A file before and after one commit. */
+  "git.commitDiff": [{ id: string; path: string }, { before: string; after: string }];
+  /** Settles a file in conflict with one side as a whole, even when that side deleted it. */
+  "git.take": [{ path: string; side: "current" | "incoming" }, GitStatus];
+  /** Finishes the operation, or goes on to its next conflict. Refused while files are in conflict. */
+  "git.continue": [Record<string, never>, GitStatus];
+  /** Back to how it was before the operation began. */
+  "git.abort": [Record<string, never>, GitStatus];
   /** Puts files back to what is staged or committed, and deletes new ones. It cannot be undone. */
   "git.discard": [{ paths: string[] }, GitStatus];
 

@@ -401,6 +401,74 @@ await flow("git: discard, pull, new branch, push", { mock: opened }, async (page
   await shoot(page, "git-remote");
 });
 
+await flow("git: history of the branch and of a file", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await button(page, "Git").click();
+  await button(page, "Show the history").click();
+  const history = page.getByRole("region", { name: "Git history" });
+  await history.getByText("The newest 50 commits.").waitFor();
+  assert.equal(await history.locator("b").count(), 0, "a commit message is only text");
+  await history.locator("summary").first().click();
+  await history.getByText("The reason for it.").waitFor();
+  await history.getByText("It also changed 2 files not shown here.").waitFor();
+  await shoot(page, "git-history");
+  await button(page, "Show older commits").click();
+  await history.getByText("All 60 commits.").waitFor();
+  await button(page, "src/tax.ts, modified. Show changes").last().click();
+  await page.getByText("before this commit, against after it").waitFor();
+  await until(async () => (await page.locator(".monaco-diff-editor").innerText()).includes("1.10"), "the text before the commit is shown");
+  assert.deepEqual(mock.lastCall("git.commitDiff"), { id: "1".padStart(40, "0"), path: "src/tax.ts" });
+  await button(page, "Files").click();
+  await page.getByRole("treeitem", { name: "README.md" }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Show history" }).click();
+  await history.getByText("All 2 commits.").waitFor();
+  assert.deepEqual(mock.lastCall("git.log"), { path: "README.md" });
+  await button(page, "Show all commits").click();
+  await history.getByText("The newest 50 commits.").waitFor();
+});
+
+await flow("git: a merge with conflicts is settled in the editor", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await button(page, "Git").click();
+  await page.getByLabel("Commit message").fill("Mine");
+  await button(page, "Commit 1 file").click();
+  await page.getByRole("button", { name: "Pull 2" }).click();
+  await page.getByRole("alertdialog", { name: "Merge the new commits with yours?" }).waitFor();
+  await button(page, "Not now").click();
+  assert.deepEqual(mock.lastCall("git.pull"), {}, "nothing is merged without a yes");
+  await page.getByRole("button", { name: "Pull 2" }).click();
+  await button(page, "Merge").click();
+  const part = page.getByRole("region", { name: "Unfinished merge" });
+  await part.getByText("2 files are in conflict.").waitFor();
+  assert.ok(await button(page, "Finish the merge").isDisabled());
+  assert.ok(!(await page.getByLabel("Commit message").isVisible()));
+
+  await button(page, "src/price.ts, in conflict. Open").click();
+  await page.getByText("2 places in conflict.").waitFor();
+  await shoot(page, "git-conflict");
+  await button(page, "Keep incoming").click();
+  await page.getByText("1 place in conflict.").waitFor();
+  await button(page, "Keep both").click();
+  await page.getByText("Nothing is marked as in conflict in this file any more.").waitFor();
+  const text = await editorText(page);
+  assert.ok(text.includes("item.price * 3;") && !text.includes("item.price * 2;") && text.includes("price: bigint;") && text.includes("cents: number;"), text);
+  await button(page, "Mark as solved").click();
+  await until(() => mock.lastCall("git.stage")?.paths.join() === "src/price.ts", "the file is staged");
+  assert.ok(!/<<<<<<<|=======|>>>>>>>/.test(mock.lastCall("fs.write").content), "what is saved has no markers");
+  await part.getByText("1 file is in conflict.").waitFor();
+
+  await button(page, "Use the incoming version of README.md").click();
+  await button(page, "Cancel").click();
+  assert.equal(mock.lastCall("git.take"), undefined);
+  await button(page, "Use the incoming version of README.md").click();
+  await button(page, "Use incoming").click();
+  await part.getByText("Nothing is in conflict any more.").waitFor();
+  await shoot(page, "git-merge-ready");
+  await button(page, "Finish the merge").click();
+  await page.getByText("Finished.").first().waitFor();
+  await until(async () => await part.count() === 0, "the merge is over");
+});
+
 await flow("rename a symbol and replace text, after a preview", { mock: opened }, async (page, mock) => {
   await page.getByRole("treeitem", { name: "src" }).waitFor();
   await page.keyboard.press("Control+p");

@@ -230,7 +230,13 @@ export class Core {
     "git.branches": () => this.#trusted().git.branches(),
     "git.switch": ({ name, create }) => this.#trusted().git.switch(name, create),
     "git.push": () => this.#trusted().git.push(),
-    "git.pull": () => this.#trusted().git.pull(),
+    "git.pull": ({ merge }) => this.#trusted().git.pull(merge),
+    "git.log": ({ path, skip }) => this.#trusted().git.log(path, skip),
+    "git.show": ({ id }) => this.#trusted().git.show(id),
+    "git.commitDiff": ({ id, path }) => this.#trusted().git.commitDiff(id, path),
+    "git.take": ({ path, side }) => this.#trusted().git.take(path, side),
+    "git.continue": () => this.#trusted().git.continue(),
+    "git.abort": () => this.#trusted().git.abort(),
     "git.discard": ({ paths }) => this.#trusted().git.discard(paths),
 
     "terminal.create": ({ cols, rows }, client) => {

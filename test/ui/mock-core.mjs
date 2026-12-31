@@ -48,6 +48,8 @@ export function withTax(cents: number): number {
 const PRICE_AFTER = PRICE
   .replace("sum += item.price;", "sum += item.price * item.quantity;")
   .replace("  price: number;\n", "  price: number;\n  quantity: number;\n");
+const MERGED = PRICE.replace("    sum += item.price;\n", "<<<<<<< HEAD\n    sum += item.price * 2;\n=======\n    sum += item.price * 3;\n>>>>>>> origin/main\n")
+  .replace("  price: number;\n", "<<<<<<< HEAD\n  price: bigint;\n=======\n  cents: number;\n>>>>>>> origin/main\n");
 const HUNKS = [
   { index: 0, oldStart: 4, oldLines: 5, newStart: 4, newLines: 5, lines: [
     " export function total(items: Item[]): number {", "   let sum = 0;", "   for (const item of items) {",
@@ -108,7 +110,13 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   let branch = "main";
   const branches = ["main", "older"];
   let upstream = { name: "origin/main", ahead: 0, behind: 2, gone: false };
-  const status = () => ({ isRepo: true, branch, upstream, files: git });
+  let operation = null;
+  const status = () => ({ isRepo: true, branch, upstream, files: git, operation });
+  const conflict = (f) => f.index === "U";
+  const commits = Array.from({ length: 60 }, (_, i) => ({
+    id: (i + 1).toString(16).padStart(40, "0"), subject: i ? `Change number ${60 - i}` : "Raise <b>tax</b>\u200b", author: "Asha",
+    at: new Date(Date.UTC(2026, 11, 30) - i * 86_400_000).toISOString(), refs: i ? [] : ["HEAD -> main", "tag: v1"],
+  }));
 
   /** Changes a file the way another program would. */
   const writeOnDisk = (path, text) => {
@@ -385,7 +393,23 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       return status();
     },
     "git.push": () => { upstream = { name: `origin/${branch}`, ahead: 0, behind: upstream?.behind ?? 0, gone: false }; return status(); },
-    "git.pull": () => { upstream = { ...upstream, behind: 0 }; return status(); },
+    "git.pull": ({ merge }) => {
+      if (upstream.ahead && upstream.behind) {
+        if (!merge) fail("conflict", "Both have new commits.");
+        operation = "merge";
+        git = [{ path: "src/price.ts", index: "U", worktree: "U" }, { path: "README.md", index: "U", worktree: "U" }];
+        writeOnDisk("src/price.ts", MERGED);
+        return status();
+      }
+      upstream = { ...upstream, behind: 0 };
+      return status();
+    },
+    "git.log": ({ path, skip = 0 }) => { needTrust(); return path ? { commits: commits.slice(3, 5), more: false } : { commits: commits.slice(skip, skip + 50), more: skip + 50 < commits.length }; },
+    "git.show": ({ id }) => ({ message: `${commits.find((c) => c.id === id).subject}\n\nThe reason for it.`, files: [{ path: "src/tax.ts", state: "M" }], others: 2 }),
+    "git.commitDiff": () => ({ before: "export const TAX = 1.10;\n", after: "export const TAX = 1.15;\n" }),
+    "git.take": ({ path }) => { git = git.map((f) => (f.path === path ? { path, index: "M", worktree: " " } : f)); return status(); },
+    "git.continue": () => { if (git.some(conflict)) fail("bad-request", "Still in conflict."); operation = null; git = []; upstream = { ...upstream, ahead: 2, behind: 0 }; return status(); },
+    "git.abort": () => { operation = null; git = []; return status(); },
     "git.discard": ({ paths }) => { git = git.filter((f) => !paths.includes(f.path)); return status(); },
     "terminal.create": () => {
       needTrust();

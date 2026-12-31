@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
-import { CoreError, type GitFile, type GitStatus } from "../../shared/protocol.ts";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import { isConflict } from "../../shared/git.ts";
+import { CoreError, type GitCommit, type GitCommitDetail, type GitFile, type GitOperation, type GitStatus } from "../../shared/protocol.ts";
 import { errnoOf } from "./errors.ts";
 import { decodeText, type ProjectFiles } from "./files.ts";
 
@@ -7,11 +10,13 @@ const TIMEOUT_MS = 60_000;
 /** For talking to a server, where a sign-in window may be waiting too. */
 const REMOTE_TIMEOUT_MS = 300_000;
 const MAX_BRANCHES = 1_000;
+const LOG_PAGE = 50;
+const MAX_COMMIT_FILES = 1_000;
 const MAX_OUTPUT = 64 * 1024 * 1024;
 /** Set when Khula itself was started from a Git hook; they would redirect every call. */
 const REPO_VARIABLES = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE"];
 
-export const NO_REPO: GitStatus = { isRepo: false, branch: null, upstream: null, files: [] };
+export const NO_REPO: GitStatus = { isRepo: false, branch: null, upstream: null, files: [], operation: null };
 
 interface Result {
   code: number;
@@ -23,8 +28,6 @@ interface RunOptions {
   timeout?: number;
   env?: NodeJS.ProcessEnv;
 }
-
-const isConflict = ({ index, worktree }: GitFile): boolean => index === "U" || worktree === "U" || (index === worktree && "AD".includes(index));
 
 /** Git for one project. Only call it for a trusted one: Git runs programs that the repository names. */
 export class Git {
@@ -123,18 +126,115 @@ export class Git {
     return this.status();
   }
 
-  async pull(): Promise<GitStatus> {
+  async pull(merge = false): Promise<GitStatus> {
     const { upstream } = await this.#onBranch();
     if (!upstream || upstream.gone) throw new CoreError("bad-request", "This branch does not follow a branch on a remote, so there is nothing to pull.");
     await this.#remote(["fetch", "--quiet"]);
     return this.#inTurn(async () => {
       const now = await this.#status();
       if (now.upstream && now.upstream.ahead > 0 && now.upstream.behind > 0) {
-        throw new CoreError("conflict", `You and ${now.upstream.name} both have new commits, so they must be merged. Khula does not do that yet: run git pull in the terminal.`);
+        if (!merge) throw new CoreError("conflict", `You and ${now.upstream.name} both have new commits, so they must be merged.`);
+        return this.#stepOf(["merge", "--quiet", "--no-edit", "@{upstream}"]);
       }
       if (now.upstream && now.upstream.behind > 0) await this.#must(["merge", "--quiet", "--ff-only", "@{upstream}"]);
       return this.#status();
     });
+  }
+
+  log(input?: string, skip = 0): Promise<{ commits: GitCommit[]; more: boolean }> {
+    return this.#inTurn(async () => {
+      if (await this.#prefix() === null) throw notRepo();
+      const only = input ? (await this.#files.guard.resolveEntry(input)).relative : "";
+      if ((await this.#run(["rev-parse", "--verify", "--quiet", "HEAD"])).code !== 0) return { commits: [], more: false }; // No commit yet.
+      const { stdout } = await this.#must([
+        "log", "-z", "--no-show-signature", "--decorate=short", `--max-count=${LOG_PAGE + 1}`, `--skip=${skip}`,
+        "--format=%H%x00%an%x00%aI%x00%D%x00%s", "HEAD", "--", only || ".",
+      ]);
+      const fields = stdout.toString("utf8").split("\0");
+      const commits: GitCommit[] = [];
+      for (let i = 0; i + 4 < fields.length; i += 5) {
+        const [id, author, at, refs, subject] = fields.slice(i, i + 5) as [string, string, string, string, string];
+        commits.push({ id, author, at, subject, refs: refs.split(", ").filter(Boolean) });
+      }
+      return { commits: commits.slice(0, LOG_PAGE), more: commits.length > LOG_PAGE };
+    });
+  }
+
+  show(id: string): Promise<GitCommitDetail> {
+    return this.#inTurn(async () => {
+      const prefix = await this.#prefix();
+      if (prefix === null) throw notRepo();
+      const message = (await this.#must(["log", "--no-show-signature", "--max-count=1", "--format=%B", id, "--"])).stdout.toString("utf8").trim();
+      const parent = (await this.#run(["rev-parse", "--verify", "--quiet", `${id}^1`])).stdout.toString("utf8").trim();
+      const { stdout } = await this.#must([
+        "diff-tree", "-r", "-z", "--name-status", "--no-renames", "--no-commit-id", ...(parent ? [parent, id] : ["--root", id]), "--",
+      ]);
+      const fields = stdout.toString("utf8").split("\0");
+      const files: GitCommitDetail["files"] = [];
+      let others = 0;
+      for (let i = 0; i + 1 < fields.length; i += 2) {
+        const file = fields[i + 1]!;
+        if (file.startsWith(prefix) && files.length < MAX_COMMIT_FILES) files.push({ path: file.slice(prefix.length), state: fields[i]! });
+        else others++;
+      }
+      return { message, files, others };
+    });
+  }
+
+  commitDiff(id: string, input: string): Promise<{ before: string; after: string }> {
+    return this.#inTurn(async () => {
+      const { relative } = await this.#files.guard.resolveEntry(input);
+      const prefix = await this.#prefix();
+      if (prefix === null) throw notRepo();
+      return {
+        before: await this.#blob(`${id}^1:${prefix}${relative}`, relative) ?? "",
+        after: await this.#blob(`${id}:${prefix}${relative}`, relative) ?? "",
+      };
+    });
+  }
+
+  take(input: string, side: "current" | "incoming"): Promise<GitStatus> {
+    return this.#inTurn(async () => {
+      const { relative } = await this.#files.guard.resolveEntry(input);
+      const { isRepo, files } = await this.#status();
+      if (!isRepo) throw notRepo();
+      if (!files.some((file) => file.path === relative && isConflict(file))) throw new CoreError("bad-request", `${relative} is not in conflict.`);
+      const stage = side === "current" ? "2" : "3";
+      const { stdout } = await this.#must(["ls-files", "--unmerged", "-z", "--", relative]);
+      if (stdout.toString("utf8").split("\0").some((line) => line.split("\t")[0]!.endsWith(` ${stage}`))) {
+        await this.#must(["checkout", "--quiet", side === "current" ? "--ours" : "--theirs", "--", relative]);
+        await this.#must(["add", "--", relative]);
+      } else {
+        await this.#must(["rm", "--quiet", "--force", "--", relative]); // This side deleted it.
+      }
+      return this.#status();
+    });
+  }
+
+  continue(): Promise<GitStatus> {
+    return this.#inTurn(async () => {
+      const { operation, files } = await this.#status();
+      if (!operation) throw new CoreError("bad-request", "There is nothing to finish.");
+      if (files.some(isConflict)) throw new CoreError("bad-request", "Some files are still in conflict. Settle them first.");
+      return this.#stepOf([operation, "--continue"]);
+    });
+  }
+
+  abort(): Promise<GitStatus> {
+    return this.#inTurn(async () => {
+      const { operation } = await this.#status();
+      if (!operation) throw new CoreError("bad-request", "There is nothing to stop.");
+      await this.#must([operation, "--abort"], "", { timeout: REMOTE_TIMEOUT_MS });
+      return this.#status();
+    });
+  }
+
+  /** Git calls it a failure when it stops at a conflict. Here that is a state like any other. */
+  async #stepOf(args: string[]): Promise<GitStatus> {
+    const result = await this.#run(args, "", { timeout: REMOTE_TIMEOUT_MS });
+    const status = await this.#status();
+    if (result.code !== 0 && !(status.operation && status.files.some(isConflict))) throw gitError(result);
+    return status;
   }
 
   discard(paths: string[]): Promise<GitStatus> {
@@ -193,10 +293,20 @@ export class Git {
     if (prefix === null) return NO_REPO;
     // Without rename detection a rename is one deleted and one added file. Each
     // can then be shown, staged and unstaged by its own path.
+    const operation = await this.#operation();
     const { stdout } = await this.#must([
       "status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all", "--", ".",
     ]);
-    return { isRepo: true, ...parseStatus(stdout.toString("utf8"), prefix) };
+    return { isRepo: true, ...parseStatus(stdout.toString("utf8"), prefix), operation };
+  }
+
+  async #operation(): Promise<GitOperation | null> {
+    const { stdout } = await this.#must(["rev-parse", "--absolute-git-dir"]);
+    const dir = stdout.toString("utf8").replace(/\r?\n$/, "");
+    const has = (name: string): boolean => existsSync(path.join(dir, name));
+    // A rebase uses the files of the others for its own steps, so it comes first.
+    if (has("rebase-merge") || (has("rebase-apply") && !has("rebase-apply/applying"))) return "rebase";
+    return has("MERGE_HEAD") ? "merge" : has("CHERRY_PICK_HEAD") ? "cherry-pick" : has("REVERT_HEAD") ? "revert" : null;
   }
 
   /** Path of the project inside the repository ("" or "sub/"), null when there is none. */

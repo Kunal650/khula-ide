@@ -1,7 +1,9 @@
 /** The centre: tabs for files, diffs and views, with conflict handling for files. */
 import type { editor as Editor } from "monaco-editor";
 import type { FileContent } from "../../shared/protocol.ts";
-import { guards } from "../app.ts";
+import { findConflicts, isConflict } from "../../shared/git.ts";
+import type { ConflictPlace } from "../../shared/git.ts";
+import { guards, setGit } from "../app.ts";
 import { fill, h, rovingKeys } from "../lib/dom.ts";
 import { icon, mark } from "../lib/icons.ts";
 import type { IconName } from "../lib/icons.ts";
@@ -125,7 +127,7 @@ async function readTab(path: string): Promise<FileTab | undefined> {
 }
 
 function watchModel(tab: FileTab): void {
-  tab.model.onDidChangeContent(() => { updateDirty(tab); autosaveSoon(tab); });
+  tab.model.onDidChangeContent(() => { updateDirty(tab); autosaveSoon(tab); if (active === tab) lookForPlaces(); });
   follow(tab.path, tab.model);
 }
 
@@ -208,6 +210,7 @@ async function activate(tab: Tab, focus = true): Promise<void> {
       }
       codeEditor.setModel(tab.model);
       codeEditor.updateOptions({ ariaLabel: `Editor, ${tab.path}` });
+      if (!tab.conflict) renderMergeBar(tab);
       if (tab.view) codeEditor.restoreViewState(tab.view);
       const at = codeEditor.getPosition();
       store.set({ cursor: at && { line: at.lineNumber, column: at.column } });
@@ -446,7 +449,8 @@ function renderBar(): void {
   if (tab?.kind === "diff") {
     return fill(bar, h("div", { class: "note-bar" }, icon("diff", 14), h("span", null, label(tab.path), ` \u2013 ${tab.note}`)));
   }
-  if (tab?.kind !== "file" || !tab.conflict) return fill(bar);
+  if (tab?.kind !== "file") return fill(bar);
+  if (!tab.conflict) return renderMergeBar(tab);
   const { disk } = tab.conflict;
   const settle = (): void => {
     delete tab.conflict;
@@ -475,6 +479,108 @@ function renderBar(): void {
       h("button", { type: "button", class: "button button-small", onclick: keep }, "Save it again"),
       h("button", { type: "button", class: "button button-small", onclick: () => drop(tab) }, "Close"),
     ])));
+}
+
+// ------------------------------------------------------- merge conflicts
+
+const inMerge = (tab: FileTab): boolean => store.state.git?.files.some((file) => file.path === tab.path && isConflict(file)) ?? false;
+const placesOf = (tab: FileTab): ConflictPlace[] => findConflicts(tab.model.getLinesContent());
+let marks: Editor.IEditorDecorationsCollection | undefined;
+let placesShown = -1;
+
+/** What Git could not merge, in the open file. The text is the truth, so typing counts too. */
+function lookForPlaces(): void {
+  const tab = active;
+  if (tab?.kind !== "file" || tab.conflict) return;
+  const places = inMerge(tab) ? placesOf(tab) : null;
+  if ((places?.length ?? -1) !== placesShown) renderMergeBar(tab);
+  else drawMarks(places ?? []);
+}
+
+function drawMarks(places: ConflictPlace[]): void {
+  marks?.clear();
+  if (!codeEditor || active?.kind !== "file" || codeEditor.getModel() !== active.model) return;
+  const lines = (from: number, to: number, className: string): Editor.IModelDeltaDecoration[] => (to < from ? [] : [{
+    range: { startLineNumber: from, startColumn: 1, endLineNumber: to, endColumn: 1 }, options: { isWholeLine: true, className },
+  }]);
+  marks = codeEditor.createDecorationsCollection(places.flatMap((place) => [
+    ...lines(place.start, (place.base ?? place.middle) - 1, "merge-current"),
+    ...lines(place.middle + 1, place.end, "merge-incoming"),
+  ]));
+}
+
+/** The place at the cursor, or else the next one, or else the first. */
+function placeHere(places: ConflictPlace[]): ConflictPlace | undefined {
+  const line = codeEditor?.getPosition()?.lineNumber ?? 1;
+  return places.find((place) => line <= place.end) ?? places[0];
+}
+
+function goTo(place: ConflictPlace | undefined): void {
+  if (!place || !codeEditor) return;
+  codeEditor.setPosition({ lineNumber: place.start, column: 1 });
+  codeEditor.revealLineInCenter(place.start);
+  codeEditor.focus();
+}
+
+function settlePlace(tab: FileTab, keep: "current" | "incoming" | "both"): void {
+  const place = placeHere(placesOf(tab));
+  if (!place) return;
+  const { model } = tab;
+  const lines = model.getLinesContent();
+  const kept = [
+    ...(keep === "incoming" ? [] : lines.slice(place.start, (place.base ?? place.middle) - 1)),
+    ...(keep === "current" ? [] : lines.slice(place.middle, place.end - 1)),
+  ];
+  const last = place.end === model.getLineCount();
+  model.pushStackElement();
+  model.pushEditOperations([], [{
+    range: last
+      ? { startLineNumber: place.start, startColumn: 1, endLineNumber: place.end, endColumn: model.getLineMaxColumn(place.end) }
+      : { startLineNumber: place.start, startColumn: 1, endLineNumber: place.end + 1, endColumn: 1 },
+    text: last ? kept.join("\n") : kept.map((line) => `${line}\n`).join(""),
+  }], () => null);
+  model.pushStackElement();
+  codeEditor?.setPosition({ lineNumber: Math.min(place.start, model.getLineCount()), column: 1 });
+  const next = placeHere(placesOf(tab));
+  if (next) goTo(next); else codeEditor?.focus();
+}
+
+async function markSolved(tab: FileTab): Promise<void> {
+  if (tab.dirty && !(await saveTab(tab))) return;
+  try {
+    setGit(await rpc.call("git.stage", { paths: [tab.path] }));
+    toast(`${baseName(tab.path)} is marked as solved.`);
+  } catch (error) {
+    toastError(error);
+  }
+}
+
+function renderMergeBar(tab: FileTab): void {
+  const places = inMerge(tab) ? placesOf(tab) : null;
+  placesShown = places?.length ?? -1;
+  drawMarks(places ?? []);
+  if (!places) return fill(bar);
+  const act = (name: string, run: () => void, title?: string): HTMLElement =>
+    h("button", { type: "button", class: "button button-small", title, onclick: run }, name);
+  if (!places.length) {
+    return fill(bar, h("div", { class: "conflict-bar", role: "status" }, icon("check"),
+      h("span", null, "Nothing is marked as in conflict in this file any more. Read it once more, then mark it."),
+      act("Mark as solved", () => void markSolved(tab), "Saves the file and stages it")));
+  }
+  const step = (by: 1 | -1): void => {
+    const now = placesOf(tab);
+    const line = codeEditor?.getPosition()?.lineNumber ?? 1;
+    goTo(by > 0 ? now.find((place) => place.start > line) ?? now[0] : now.findLast((place) => place.start < line) ?? now.at(-1));
+  };
+  const [{ current, incoming }] = places as [ConflictPlace];
+  fill(bar, h("div", { class: "conflict-bar", role: "status" }, icon("warn"),
+    h("span", null, `${places.length} ${places.length === 1 ? "place" : "places"} in conflict. Current is `, h("strong", { class: "merge-name-current" }, label(current || "current")),
+      ", incoming is ", h("strong", { class: "merge-name-incoming" }, label(incoming || "incoming")), "."),
+    h("div", { class: "row" },
+      places.length > 1 ? [act("Previous", () => step(-1)), act("Next", () => step(1))] : null,
+      act("Keep current", () => settlePlace(tab, "current"), "In the place at the cursor"),
+      act("Keep incoming", () => settlePlace(tab, "incoming"), "In the place at the cursor"),
+      act("Keep both", () => settlePlace(tab, "both"), "In the place at the cursor"))));
 }
 
 // -------------------------------------------------------------------- tabs
@@ -648,6 +754,7 @@ export function editorPanel(): HTMLElement {
   });
   rovingKeys(strip, "[role=tab]", "horizontal");
   filesChanged.on(onFilesChanged);
+  store.watch((s) => [s.git], lookForPlaces);
   reconnected.on(() => onFilesChanged([""]));
   projectSwitched.on(() => {
     era++;

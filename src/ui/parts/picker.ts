@@ -13,7 +13,7 @@ export interface PickerOptions {
   placeholder: string;
   initial?: string;
   empty: string;
-  /** May be called again before an earlier call ends; only the newest answer is shown. */
+  /** Not called again before the call before has ended. */
   find: (query: string) => PickerItem[] | Promise<PickerItem[]>;
 }
 
@@ -24,7 +24,8 @@ export function openPicker(options: PickerOptions): void {
   const listId = uid("picker-list");
   let items: PickerItem[] = [];
   let active = 0;
-  let turn = 0;
+  /** A search is under way; what was typed since is searched for right after it. */
+  let busy = false;
   /** The list still belongs to what was typed before. */
   let stale = false;
   /** Enter was pressed meanwhile: it means the first match of the new list. */
@@ -59,13 +60,20 @@ export function openPicker(options: PickerOptions): void {
     item.run();
   };
   const update = async (): Promise<void> => {
-    const mine = ++turn;
     stale = true;
     chosen = false;
+    if (busy) return;
+    busy = true;
     let found: PickerItem[] = [];
     let message = options.empty;
-    try { found = await options.find(input.value); } catch (error) { message = errorText(error); }
-    if (mine !== turn) return;
+    let query: string;
+    do {
+      query = input.value;
+      message = options.empty;
+      try { found = await options.find(query); } catch (error) { found = []; message = errorText(error); }
+      // In a large project a list for every letter would take longer than typing them.
+    } while (query !== input.value && current === dialog);
+    busy = false;
     stale = false;
     items = found;
     fill(list, items.map((item, index) => h("div", {
