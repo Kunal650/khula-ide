@@ -12,7 +12,7 @@ describe("deny rules", () => {
     "r\\\nm x", "rm${IFS}x", "rm$IFS-rf x", "{rm,-rf,x}", ">log rm x", "2>/dev/null rm x", "sudo rm x", "env A=1 rm x",
     "nohup sudo -u root rm x", "timeout 5 rm x", "ls | xargs rm", "ls | xargs -n 1 rm -f", "sh -c 'rm x'", "bash -lc \"rm x\"",
     "eval rm x", "find . -name a -exec rm {} \\;", "if true; then rm x; fi", "for f in *; do rm $f; done", "! rm x",
-    "cat <(rm x)", "RM x", "diff <(ls) <(rm x)", "echo ${X:-$(rm x)}",
+    "cat <(rm x)", "RM x", "r^m x", "^r^m x", "r^\r\nm x", "echo a&r^m x", "diff <(ls) <(rm x)", "echo ${X:-$(rm x)}",
   ])("'rm *' covers %j", (command) => {
     expect(deniedBy(command, deny("rm *"))).toBe("rm *");
   });

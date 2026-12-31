@@ -47,7 +47,9 @@ export function isAllowed(command: string, rules: PermissionRules): boolean {
 export function deniedBy(command: string, rules: PermissionRules): string | undefined {
   const active = rules.deny.filter((rule) => rule.trim() && !isMcpRule(rule));
   if (active.length === 0) return undefined;
-  const forms = [...commandForms(command)].map((form) => form.toLowerCase());
+  // cmd.exe on Windows drops "^", so that d^el runs del.
+  const readings = command.includes("^") ? [command, command.replace(/\^(\r?\n)?/g, "")] : [command];
+  const forms = readings.flatMap((reading) => [...commandForms(reading)]).map((form) => form.toLowerCase());
   return active.find((rule) => {
     const pattern = squeeze(rule).toLowerCase();
     return forms.some((form) => matches(form, pattern) || `${form} *` === pattern);
