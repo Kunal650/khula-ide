@@ -3,7 +3,7 @@ import { safeStorage } from "electron";
 import type { SecretId, StoredKeys } from "../core/secrets.ts";
 import { writeAtomic } from "../core/workspace/atomic.ts";
 
-const isSecretId = (id: string): id is SecretId => id === "anthropic" || id === "openai-compatible" || id.startsWith("mcp:");
+const isSecretId = (id: string): id is SecretId => id === "anthropic" || id === "openai-compatible" || id.startsWith("mcp:") || id.startsWith("server:");
 
 /** Provider keys and secrets of MCP servers in a file, encrypted with a key that the operating system keeps. */
 export class KeyFile {

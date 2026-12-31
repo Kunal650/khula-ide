@@ -68,7 +68,7 @@ export function sampleFiles() {
   }));
 }
 
-export async function startMock({ port = 0, project = null, trusted = false, hasKey = true, trustMs = 0, memory = {}, files = sampleFiles() } = {}) {
+export async function startMock({ port = 0, project = null, trusted = false, hasKey = true, tooWide = null, trustMs = 0, memory = {}, files = sampleFiles() } = {}) {
   const token = randomUUID();
   const calls = [];
   const sockets = new Set();
@@ -81,7 +81,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   let rules = { allow: ["npm test"], deny: ["rm -rf *"] };
   let settings = {
     model: { provider: "anthropic", model: "claude-opus-5-6" },
-    hasKey: { anthropic: hasKey, "openai-compatible": false }, keysPersisted: false,
+    savedModels: [{ provider: "anthropic", model: "claude-opus-5-6" }], keyedServers: hasKey ? ["https://api.anthropic.com"] : [], keysPersisted: false,
   };
   let git = [
     { path: "src/tax.ts", index: "M", worktree: " " },
@@ -94,7 +94,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   let terminalId = 0;
 
   const info = () => open && {
-    root: open, name: open.split("/").pop(), trusted: trust.get(open) ?? false,
+    tooWide: open === project ? tooWide : null, root: open, name: open.split("/").pop(), trusted: trust.get(open) ?? false,
     instructionsFile: files.has("AGENTS.md") ? "AGENTS.md" : null, rules,
   };
   const needProject = () => open || fail("no-project", "Open a folder first.");
@@ -222,7 +222,9 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       if (answer.decision === "allow") {
         edit("done", "Applied.");
         s.changedFiles = [{ path: "src/price.ts", created: false }];
-        s.undo = before;
+        s.lastChange = { request: text, files: s.changedFiles, earlier: s.undo !== undefined };
+        s.undo ??= before;
+        s.undoLast = before;
         writeOnDisk("src/price.ts", PRICE_AFTER);
       } else edit("denied", answer.feedback ?? "Rejected.");
       sendStatus(s);
@@ -247,7 +249,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
 
   const makeSession = (title = "") => {
     const s = {
-      id: randomUUID(), title, mode: "ask", running: false, transcript: [], activity: [], changedFiles: [], pending: [],
+      id: randomUUID(), title, mode: "ask", running: false, transcript: [], activity: [], changedFiles: [], lastChange: null, pending: [],
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedCostUsd: 0 },
       createdAt: now(), updatedAt: now(),
     };
@@ -255,7 +257,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     return s;
   };
   const session = (id) => sessions.get(id) ?? fail("not-found", "That session no longer exists.");
-  const state = ({ activity: _, createdAt: __, updatedAt: ___, undo: ____, ...rest }) => structuredClone(rest);
+  const state = ({ activity: _, createdAt: __, updatedAt: ___, undo: ____, undoLast: _____, ...rest }) => structuredClone(rest);
   const old = makeSession("Rename the tax constant");
   old.updatedAt = new Date(Date.now() - 26 * 3600_000).toISOString();
   old.transcript.push({ type: "user", id: "u1", text: "Rename the tax constant", at: old.updatedAt }, { type: "assistant", id: "a1", text: "Renamed it.", at: old.updatedAt });
@@ -402,8 +404,19 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       return ["fast-lite", "fast-pro", "slow-pro"];
     },
     "settings.get": () => settings,
-    "settings.setModel": (model) => (settings = { ...settings, model }),
-    "settings.setKey": ({ provider, key }) => (settings = { ...settings, hasKey: { ...settings.hasKey, [provider]: key !== "" } }),
+    "settings.setModel": (model) => (settings = {
+      ...settings, model, savedModels: [...settings.savedModels.filter((other) => JSON.stringify(other) !== JSON.stringify(model)), model],
+    }),
+    "settings.forgetModel": ({ model }) => (settings = { ...settings, savedModels: settings.savedModels.filter((other) => other.model !== model) }),
+    "settings.checkModel": ({ provider, baseUrl, model }) => (/unreachable/.test(baseUrl ?? "") ? { result: "failed", message: "Could not reach the model server." }
+      : provider === "anthropic" && !settings.keyedServers.length ? { result: "failed", message: "Anthropic asks for an API key. Enter it below." }
+      : /nope/.test(model) ? { result: "failed", message: `The server answers, but it has no model named "${model}". It has: fast-lite.` }
+      : { result: "ok", message: "The server answers and has this model." }),
+    "settings.setKey": ({ provider, baseUrl, key }) => {
+      const server = provider === "anthropic" ? "https://api.anthropic.com" : new URL(baseUrl).origin;
+      const others = settings.keyedServers.filter((other) => other !== server);
+      return (settings = { ...settings, keyedServers: key ? [...others, server] : others });
+    },
     "session.list": ({ query = "" }) => [...sessions.values()]
       .filter((s) => s.title.toLowerCase().includes(query.toLowerCase()))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -414,7 +427,12 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     "session.setMode": ({ id, mode }) => { session(id).mode = mode; sendStatus(session(id)); return null; },
     "session.send": ({ id, text }) => {
       const s = session(id);
-      if (s.running) fail("busy", "The agent is still working.");
+      if (s.running) {
+        const item = { type: "user", id: randomUUID(), text, at: now(), waiting: true };
+        put(s, item);
+        setTimeout(() => put(s, { ...item, waiting: undefined }), 700);
+        return null;
+      }
       void turn(s, text);
       return null;
     },
@@ -431,11 +449,12 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       resolve(reply);
       return null;
     },
-    "session.undo": ({ id }) => {
+    "session.undo": ({ id, scope }) => {
       const s = session(id);
       const restored = s.changedFiles.map((f) => f.path);
-      if (restored.length) writeOnDisk("src/price.ts", s.undo);
-      s.changedFiles = [];
+      if (restored.length) writeOnDisk("src/price.ts", scope === "last" ? s.undoLast : s.undo);
+      if (scope === "last" && s.lastChange.earlier) s.lastChange = { ...s.lastChange, earlier: false };
+      else { s.changedFiles = []; s.lastChange = null; }
       log(s, "undo", "Restored 1 file", restored);
       sendStatus(s);
       return { restored };

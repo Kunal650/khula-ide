@@ -132,9 +132,11 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
 
   "settings.get": none,
   "settings.setModel": modelConfigSchema,
+  "settings.forgetModel": modelConfigSchema,
+  "settings.checkModel": modelConfigSchema,
   "settings.models": z.object({ provider, baseUrl }),
   // Visible ASCII only: the key ends up in an HTTP header.
-  "settings.setKey": z.object({ provider, key: z.string().trim().max(2000).regex(/^[\x21-\x7e]*$/, "The key contains invalid characters.") }),
+  "settings.setKey": z.object({ provider, baseUrl, key: z.string().trim().max(2000).regex(/^[\x21-\x7e]*$/, "The key contains invalid characters.") }),
 
   "session.list": z.object({ query: z.string().max(1000).optional() }),
   "session.create": none,
@@ -152,6 +154,6 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
       feedback: text.optional(),
     }),
   }),
-  "session.undo": z.object({ id }),
+  "session.undo": z.object({ id, scope: z.enum(["last", "all"]) }),
   "session.activity": z.object({ id }),
 };

@@ -36,7 +36,7 @@ export function testWorkspace(root: string): Workspace {
   };
   const files = async (dir = ""): Promise<string[]> => {
     const entries = await readdir(path.join(root, dir), { withFileTypes: true });
-    const nested = await Promise.all(entries.filter((e) => e.name !== ".git").map((e) =>
+    const nested = await Promise.all(entries.filter((e) => e.name !== ".git" && !e.isSymbolicLink()).map((e) =>
       e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)]));
     return nested.flat().sort();
   };
@@ -171,7 +171,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
   const h = {
     root,
     dataDir: path.join(base, "data"),
-    project: { root, name: "project", trusted: options.trusted ?? true, instructionsFile: null, rules: { allow: [], deny: [] } },
+    project: { root, name: "project", trusted: options.trusted ?? true, tooWide: null, instructionsFile: null, rules: { allow: [], deny: [] } },
     model: { provider: "openai-compatible", model: "fake-model", baseUrl: "http://fake.test/v1" },
     keys: {},
     mcp: { tools: [], late: [], calls: [], answer: async () => ({ text: "server says hi", isError: false }) },
@@ -181,7 +181,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
   const deps: AgentDeps = {
     dataDir: h.dataDir,
     emit: (event, data) => void h.events.push({ event, data }),
-    secrets: { get: (p) => h.keys[p] },
+    secrets: { get: ({ provider }) => h.keys[provider], values: () => Object.values(h.keys) },
     getModel: () => h.model,
     getProject: () => h.project,
     getWorkspace: () => workspace,

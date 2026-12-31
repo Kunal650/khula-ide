@@ -9,7 +9,10 @@ import {
 import { whileInUse } from "../workspace/atomic.ts";
 import type { Message, ToolResult } from "../providers/types.ts";
 
+/** A file as it was before one request changed it. */
 export interface Checkpoint extends CheckpointFile {
+  /** Id of the person's message; missing in sessions from before version 0.3. */
+  turn?: string;
   /** Name of the copy of the original under checkpoints/; null if created. */
   copy: string | null;
 }
@@ -34,6 +37,8 @@ export interface SessionData {
   /** The mode and trust the model was last told about. */
   toldMode: string;
   lastRequest: string;
+  /** Id of the message that began the current turn. */
+  turn: string;
   /** Size of the last request in tokens, 0 when not known. */
   lastInputTokens: number;
   /** Size of the first request after a summary; shortening below it is no use. */
@@ -74,6 +79,7 @@ export function newSession(): SessionData {
     notes: [],
     toldMode: "",
     lastRequest: "",
+    turn: "",
     lastInputTokens: 0,
     floorTokens: 0,
     offersPlan: false,

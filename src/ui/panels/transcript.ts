@@ -63,7 +63,8 @@ function toolElement(item: ToolItem, previous?: HTMLElement): HTMLElement {
 function elementFor(item: TranscriptItem, previous?: HTMLElement): HTMLElement {
   switch (item.type) {
     case "user":
-      return h("article", { class: "message message-user", "aria-label": "You" }, h("div", null, label(item.text)));
+      return h("article", { class: "message message-user", "aria-label": "You" }, h("div", null, label(item.text),
+        item.waiting ? h("small", { class: "message-waiting" }, "The agent reads this before its next step") : null));
     case "assistant": return messageElement(item);
     case "tool": return toolElement(item, previous);
     case "notice":

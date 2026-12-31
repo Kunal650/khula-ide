@@ -1,5 +1,5 @@
 import { existsSync } from "node:fs";
-import { symlink } from "node:fs/promises";
+import { rm, symlink } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import type { PermissionRequest } from "../../src/shared/protocol.ts";
@@ -356,6 +356,82 @@ describe("commands", () => {
     await h.run();
     expect(h.provider.results.map((r) => r.isError)).toEqual([true, true, true]);
     expect(h.provider.results[2]!.output).toContain("no tool \"format_disk\"");
+  });
+});
+
+describe("files that hold secrets", () => {
+  const SECRET = "TOKEN=hunter2-hunter2";
+  const read = (path: string) => call("read_file", { path });
+
+  test("are read only after a yes, in every mode, and each time", async () => {
+    for (const mode of ["ask", "plan", "auto-edit"] as const) {
+      const h = await harness();
+      await h.service["session.setMode"]({ id: h.id, mode });
+      await h.write(".env", SECRET);
+      h.provider.steps.push(calls(read(".env")), calls(read("./.env")));
+      const request = await h.runUntilAsked();
+      expect(request).toMatchObject({ kind: "read", path: ".env", reason: "name", server: "http://fake.test/v1" });
+      expect(JSON.stringify(h.events)).not.toContain("hunter2");
+      await h.reply(request, { decision: "allow-always" });
+      const again = await until(async () => (await h.state()).pending.find((other) => other.id !== request.id));
+      expect(h.provider.results[0]).toMatchObject({ isError: false, output: expect.stringContaining(SECRET) });
+      await h.reply(again, { decision: "deny", feedback: "use the example" });
+      await h.idle();
+      expect(h.provider.results[0]).toMatchObject({ isError: true, output: expect.stringContaining("use the example") });
+    }
+  });
+
+  test("links and other spellings do not get around it, and a no sends nothing", async () => {
+    const h = await harness();
+    await h.write("conf/.env", SECRET);
+    await h.write("notes.txt", `-----BEGIN OPENSSH PRIVATE KEY-----\n${SECRET}\n`);
+    await symlink(path.join(h.root, "conf/.env"), path.join(h.root, "readme.md"));
+    await symlink(path.join(h.root, "conf"), path.join(h.root, "docs"));
+    for (const name of ["readme.md", "docs/.env", "conf/../conf//.env", "notes.txt"]) {
+      h.provider.steps.push(calls(read(name)));
+      const request = await h.runUntilAsked();
+      expect(request).toMatchObject({ kind: "read" });
+      await h.reply(request, { decision: "deny" });
+      await h.idle();
+    }
+    expect(JSON.stringify(h.provider.requests)).not.toContain("hunter2");
+    expect(JSON.stringify(await h.state())).not.toContain("hunter2");
+  });
+
+  test("a file that changes places while the person decides is not read", async () => {
+    const h = await harness();
+    await h.write(".env", "A=1");
+    await h.write("other/.env", SECRET);
+    h.provider.steps.push(calls(read(".env")));
+    const request = await h.runUntilAsked();
+    await rm(path.join(h.root, ".env"));
+    await symlink(path.join(h.root, "other/.env"), path.join(h.root, ".env"));
+    await h.reply(request, { decision: "allow" });
+    await h.idle();
+    expect(h.provider.results[0]).toMatchObject({ isError: true });
+    expect(JSON.stringify(h.provider.requests)).not.toContain("hunter2");
+  });
+
+  test("search, project instructions and a partly refused edit do not quote them", async () => {
+    const h = await harness();
+    await h.write(".env", `${LINES.join("\n")}\n${SECRET}\n`);
+    await symlink(path.join(h.root, ".env"), path.join(h.root, "AGENTS.md"));
+    h.project.instructionsFile = "AGENTS.md";
+    h.provider.steps.push(calls(call("search_text", { query: "TOKEN" })), calls(write(".env", `new first\n${LINES.slice(1).join("\n")}\nTOKEN=x\n`)));
+    const request = await h.runUntilAsked();
+    expect(h.provider.results[0]!.output).toMatch(/^No matches/);
+    await h.reply(request, { decision: "allow", acceptedHunks: [0] });
+    await h.idle();
+    expect(h.provider.results[0]!.output).toContain("1 of 2 changes");
+    expect(await h.read(".env")).toContain(SECRET);
+    expect(JSON.stringify(h.provider.requests)).not.toContain("hunter2");
+  });
+
+  test("a missing one is an error and not a question", async () => {
+    const h = await harness();
+    h.provider.steps.push(calls(read(".env")));
+    await h.run();
+    expect(h.provider.results[0]).toMatchObject({ isError: true, output: expect.stringContaining("does not exist") });
   });
 });
 

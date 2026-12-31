@@ -124,6 +124,21 @@ function mcpCard(request: Of<"mcp">): HTMLElement {
   return element;
 }
 
+function readCard(request: Of<"read">): HTMLElement {
+  const element = card({
+    request, icon: "warn", title: "Let the agent read this file?",
+    body: [
+      h("p", { class: "card-path" }, h("code", null, label(request.path))),
+      h("p", { class: "card-reason" }, request.reason === "name" ? "Files with this name usually hold passwords or keys." : "This file holds a private key.",
+        " If you allow it, its content is sent to ", h("code", null, label(request.server)), " and stays in this session."),
+      warnings(request.path),
+    ],
+    approve: [button("Allow once", () => void answer(element, request, { decision: "allow" }))],
+    denyLabel: "Deny", denyPlaceholder: "What should the agent do instead? (optional)",
+  });
+  return element;
+}
+
 function planCard(request: Of<"plan">): HTMLElement {
   const text = h("div", { class: "prose plan-text" });
   const draw = (source: boolean): void =>
@@ -239,5 +254,6 @@ export function permissionCard(request: PermissionRequest): HTMLElement {
     case "plan": return planCard(request);
     case "mcp": return mcpCard(request);
     case "edit": return editCard(request);
+    case "read": return readCard(request);
   }
 }

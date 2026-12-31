@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { APP_ID, APP_NAME, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
+import { sameModel } from "../shared/models.ts";
 import { mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
 import { writeAtomic } from "./workspace/atomic.ts";
 import { errnoOf } from "./workspace/errors.ts";
@@ -22,7 +23,8 @@ export interface ProjectRecord {
   rules: PermissionRules;
 }
 
-const settingsSchema = z.object({ model: modelConfigSchema });
+const settingsSchema = z.object({ model: modelConfigSchema, saved: z.array(modelConfigSchema).default([]) });
+const MAX_MODELS = 50;
 const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rules: rulesSchema }));
 const serversSchema = z.array(mcpServerSchema);
 const recentSchema = z.array(z.string());
@@ -37,6 +39,7 @@ const MAX_WINDOW_KEYS = 200;
 export class StateStore {
   readonly dataDir: string;
   #model: ModelConfig = DEFAULT_MODEL;
+  #saved: ModelConfig[] = [];
   #projects = new Map<string, ProjectRecord>();
   #mcpServers: McpServerConfig[] = [];
   #queue: Promise<unknown> = Promise.resolve();
@@ -49,7 +52,9 @@ export class StateStore {
     await mkdir(dir, { recursive: true, mode: 0o700 });
     await chmod(dir, 0o700); // It may have existed with a wider mode.
     const store = new StateStore(await realpath(dir));
-    store.#model = (await store.#load("settings.json", settingsSchema))?.model ?? DEFAULT_MODEL;
+    const settings = await store.#load("settings.json", settingsSchema);
+    store.#model = settings?.model ?? DEFAULT_MODEL;
+    store.#saved = withModel(settings?.saved ?? [], store.#model);
     await store.#loadProjects();
     store.#mcpServers = await store.#load("mcp.json", serversSchema) ?? [];
     return store;
@@ -59,10 +64,28 @@ export class StateStore {
     return this.#model;
   }
 
+  /** What the person can switch between; always has the one in use. */
+  get savedModels(): readonly ModelConfig[] {
+    return this.#saved;
+  }
+
   setModel(model: ModelConfig): Promise<void> {
+    return this.#changeModels(model, (saved) => withModel(saved, model));
+  }
+
+  forgetModel(model: ModelConfig): Promise<void> {
+    return this.#changeModels(null, (saved) => withModel(saved.filter((other) => !sameModel(other, model)), this.#model));
+  }
+
+  #changeModels(use: ModelConfig | null, change: (saved: ModelConfig[]) => ModelConfig[]): Promise<void> {
     return this.#inTurn(async () => {
-      await this.#save("settings.json", { model });
+      const model = use ?? this.#model;
+      // Another window may have saved one since.
+      const before = await this.#load("settings.json", settingsSchema);
+      const saved = change(before ? withModel(before.saved, before.model) : []);
+      await this.#save("settings.json", { model, saved });
       this.#model = model;
+      this.#saved = saved;
     });
   }
 
@@ -159,4 +182,10 @@ export class StateStore {
     this.#queue = result.catch(() => {});
     return result;
   }
+}
+
+/** The list with this model in its place, or at the end. */
+function withModel(saved: readonly ModelConfig[], model: ModelConfig): ModelConfig[] {
+  const at = saved.findIndex((other) => sameModel(other, model));
+  return at < 0 ? [...saved, model].slice(-MAX_MODELS) : saved.map((other, i) => (i === at ? model : other));
 }

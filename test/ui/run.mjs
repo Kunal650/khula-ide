@@ -510,6 +510,7 @@ await flow("settings", { mock: { ...opened, hasKey: false } }, async (page, mock
   await dialog.getByLabel("Model name").fill("qwen3");
   await dialog.getByRole("button", { name: "Save model" }).click();
   await dialog.getByText("Model saved.").waitFor();
+  await dialog.getByText("The server answers and has this model.").waitFor();
   assert.deepEqual(mock.lastCall("settings.setModel"), { provider: "openai-compatible", model: "qwen3", baseUrl: "http://localhost:11434/v1" });
   await dialog.getByLabel("Run without asking").fill("npm test\nnpm run *\n");
   await dialog.getByRole("button", { name: "Save rules" }).click();
@@ -520,6 +521,119 @@ await flow("settings", { mock: { ...opened, hasKey: false } }, async (page, mock
   await page.keyboard.press("Escape");
   await dialog.waitFor({ state: "detached" });
   assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes("sk-secret"));
+});
+
+await flow("a wrong address or key is explained in Settings", { mock: { ...opened, hasKey: false } }, async (page, mock) => {
+  await button(page, "Connect a model").click();
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("button", { name: "Save model" }).click();
+  await dialog.getByText("Anthropic asks for an API key. Enter it below.").waitFor();
+  await dialog.getByLabel("New key").fill("sk-secret");
+  await dialog.getByRole("button", { name: "Save key" }).click();
+  await dialog.getByText("The server answers and has this model.").waitFor();
+  await dialog.getByLabel("Provider").selectOption("openai-compatible");
+  await dialog.getByText("Enter the server address above first.").waitFor();
+  assert.ok(await dialog.getByRole("button", { name: "Save key" }).isDisabled(), "a key needs a server");
+  await dialog.getByLabel("Server address").fill("http://unreachable/v1");
+  await dialog.getByText("None is set for http://unreachable.").waitFor();
+  await dialog.getByLabel("Model name").fill("m");
+  await dialog.getByRole("button", { name: "Save model" }).click();
+  await dialog.getByText("Could not reach the model server.").waitFor();
+  await shoot(page, "check-failed-dark");
+  await dialog.getByRole("button", { name: "Gemini" }).click();
+  await dialog.getByLabel("New key").fill("other-secret");
+  await dialog.getByRole("button", { name: "Save key" }).click();
+  await dialog.getByText("Key saved.").waitFor();
+  assert.deepEqual(mock.lastCall("settings.setKey"), { provider: "openai-compatible", baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", key: "other-secret" });
+});
+
+await flow("switch between saved models from the chat", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByLabel("Provider").selectOption("openai-compatible");
+  await dialog.getByRole("button", { name: "LM Studio" }).click();
+  await dialog.getByLabel("Model name").fill("fast-lite");
+  await dialog.getByRole("button", { name: "Save model" }).click();
+  await dialog.getByText("Saved models").waitFor();
+  await shoot(page, "saved-models-dark");
+  await page.keyboard.press("Escape");
+  await send(page, "Hello");
+  await page.getByRole("region", { name: "Change this file?" }).waitFor();
+  const model = page.locator(".model-button");
+  assert.equal(await model.innerText(), "fast-lite");
+  await model.click();
+  const menu = page.getByRole("menu", { name: "Models" });
+  assert.equal(await menu.getByRole("menuitemradio", { name: /fast-lite/ }).getAttribute("aria-checked"), "true");
+  await menu.getByText("localhost:1234").waitFor();
+  await shoot(page, "model-menu-dark");
+  await menu.getByRole("menuitemradio", { name: /claude-opus/ }).click();
+  await page.getByText("This conversation goes to Anthropic with the next request.").first().waitFor();
+  assert.deepEqual(mock.lastCall("settings.setModel"), { provider: "anthropic", model: "claude-opus-5-6" });
+  await until(async () => await model.innerText() === "claude-opus-5-6", "the button shows the new model");
+  await model.click();
+  await menu.getByRole("menuitem", { name: /Add or change/ }).click();
+  await dialog.getByRole("button", { name: "Remove fast-lite from the saved models" }).click();
+  await until(() => mock.lastCall("settings.forgetModel")?.model === "fast-lite", "the model is forgotten");
+});
+
+await flow("a whole drive is not trusted lightly", { mock: { project: "/work/drive", tooWide: "drive" } }, async (page, mock) => {
+  const dialog = page.getByRole("alertdialog", { name: "This is a whole drive" });
+  await dialog.getByText("Open the folder of one project instead.").waitFor();
+  await shoot(page, "drive-dark");
+  assert.notEqual(await page.evaluate(() => document.activeElement?.textContent), "Trust all of it");
+  await dialog.getByRole("button", { name: "Choose a project folder" }).click();
+  await page.getByRole("dialog", { name: "Open a folder" }).getByLabel("Full path").fill(ROOT);
+  assert.equal(mock.lastCall("project.trust"), undefined);
+  await page.keyboard.press("Enter");
+  await page.getByRole("alertdialog", { name: "Do you trust the files in this folder?" }).waitFor();
+});
+
+await flow("a drive that is trusted already says so", { mock: { ...opened, tooWide: "drive" } }, async (page, mock) => {
+  await button(page, "Whole drive trusted").click();
+  await button(page, "Stop trusting it").click();
+  await until(() => mock.lastCall("project.trust")?.trusted === false, "trust is withdrawn");
+  await button(page, "Restricted mode").waitFor();
+});
+
+await flow("agent: message while it works, secret file, undo of the last request", { mock: opened }, async (page, mock) => {
+  const edit = page.getByRole("region", { name: "Change this file?" });
+  const accept = async (text) => {
+    await send(page, text);
+    await edit.getByRole("button", { name: "Accept all" }).click();
+    await button(page, "Stop the agent").click();
+    await button(page, "Stop the agent").waitFor({ state: "hidden" });
+  };
+  await send(page, "Count quantities");
+  await edit.waitFor();
+  await send(page, "And keep it short");
+  await page.getByText("The agent reads this before its next step").waitFor();
+  assert.equal(mock.lastCall("session.send").text, "And keep it short");
+  await shoot(page, "waiting-message-dark");
+  await page.getByText("The agent reads this before its next step").waitFor({ state: "detached" });
+  await edit.getByRole("button", { name: "Accept all" }).click();
+  await page.getByRole("region", { name: "Run this command?" }).waitFor();
+  await button(page, "Stop the agent").click();
+  await button(page, "Stop the agent").waitFor({ state: "hidden" });
+  await page.getByText("Agent changed 1 file").click();
+  assert.equal(await button(page, "Undo last request").count(), 0, "with one request there is nothing to choose");
+
+  await accept("Now something else");
+  await button(page, "Undo last request").click();
+  const sure = page.getByRole("alertdialog", { name: "Undo the last request?" });
+  await sure.getByText("Now something else").waitFor();
+  await shoot(page, "undo-last-dark");
+  await sure.getByRole("button", { name: "Undo last request" }).click();
+  await until(() => mock.lastCall("session.undo")?.scope === "last", "only the last is undone");
+
+  const [current] = [...mock.sessions.values()].filter((s) => s.title.startsWith("Count"));
+  void mock.askFrom(current.id, { kind: "read", path: ".env", reason: "name", server: "http://localhost:1234/v1" });
+  const read = page.getByRole("region", { name: "Let the agent read this file?" });
+  await read.getByText("usually hold passwords or keys").waitFor();
+  await read.getByText("http://localhost:1234/v1").waitFor();
+  await shoot(page, "read-secret-dark");
+  await read.getByRole("button", { name: "Allow once" }).click();
+  await until(() => mock.lastCall("session.reply")?.reply.decision === "allow", "the answer is sent");
 });
 
 await flow("choose a model from the server's list", { mock: opened }, async (page, mock) => {

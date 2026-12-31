@@ -5,9 +5,10 @@
 
 You describe a task. The agent reads your code, proposes edits, runs commands
 and checks its work. Nothing changes until you approve it, everything it sends
-or does is in a log you can read, and one button undoes all of its edits.
+or does is in a log you can read, and one button undoes its edits: those of the
+last request, or all of them.
 
-> **Status: early alpha (0.2).** It works end to end in our tests. The tests use a
+> **Status: early alpha (0.3).** It works end to end in our tests. The tests use a
 > scripted stand-in for the model. One small task with a real model (Gemini on
 > Windows) has worked too, so more runs with real models are needed. See
 > [what is tested](docs/TRANSPARENCY.md#what-has-and-has-not-been-tested).
@@ -16,12 +17,13 @@ or does is in a log you can read, and one button undoes all of its edits.
 
 - **Editor**: tabs, file tree, quick open, project search, Git staging and commits, terminals
 - **Language support**: errors, completion, hover help, go to definition and find references for TypeScript, JavaScript and Python
-- **Agent**: streams its answer, reads, searches, edits files, runs commands, and can be stopped at any time
+- **Agent**: streams its answer, reads, searches, edits files, runs commands, and can be stopped at any time. A message you send while it works is read before its next step
 - **Three modes**: *Ask* before every change (the default), *Plan* first, or *Auto-edit*
 - **Review**: accept or reject each change in an edit separately, with hidden characters made visible
 - **MCP tools**: connect local or remote MCP servers; the agent asks before it uses a tool
-- **Undo**: restores every file the agent edited (not the side effects of commands)
-- **Your model**: Claude with your own key, or any OpenAI-compatible server, including local ones such as Ollama and LM Studio
+- **Passwords and keys**: files such as `.env` or a private key are read only after you say yes, in every mode, and are left out of the agent's searches
+- **Undo**: takes back the last request, or every edit of the agent (not the side effects of commands)
+- **Your model**: Claude with your own key, or any OpenAI-compatible server, including local ones such as Ollama and LM Studio. Save several and switch between them in the chat
 - **Activity log**: what was sent to which server, every decision, exportable as JSON
 - **Restricted mode**: a folder you have not trusted cannot run anything
 - **No telemetry**, no account, no server of ours
@@ -60,9 +62,13 @@ Then open **Settings** and pick a model:
 **Show the server's models** lists what your server has, so you need not type a
 name. A lighter model is often many times faster.
 
+**Save model** also asks the server whether the address, key and name are right, and
+says what is wrong if they are not. A key is sent only to the server you entered it for.
+
 The desktop app keeps keys encrypted with your operating system's keychain. The
 browser version keeps them in memory only; you can also set `ANTHROPIC_API_KEY`
-or `OPENAI_API_KEY` before you start it.
+or `OPENAI_API_KEY` before you start it. `OPENAI_API_KEY` is used for
+`api.openai.com`, or for the server in `OPENAI_BASE_URL`, and for no other.
 
 Put instructions for the agent in an `AGENTS.md` file at the root of your project.
 

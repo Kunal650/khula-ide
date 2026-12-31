@@ -1,18 +1,20 @@
 /** What the model can call, and the calls that only read. */
+import path from "node:path";
 import { z } from "zod";
 import type { Workspace } from "../interfaces.ts";
 import { CoreError } from "../../shared/protocol.ts";
 import type { ToolSpec } from "../providers/types.ts";
+import { isSecretFile } from "../workspace/secret-files.ts";
 import { MAX_TIMEOUT_S, DEFAULT_TIMEOUT_S } from "./command.ts";
 
 const MAX_OUTPUT = 60_000;
 const MAX_LINE = 2_000;
 
-const path = z.string().min(1).describe("Path relative to the project folder, with forward slashes");
+const filePath = z.string().min(1).describe("Path relative to the project folder, with forward slashes");
 
 const SCHEMAS = {
   read_file: z.object({
-    path,
+    path: filePath,
     start_line: z.number().int().min(1).optional().describe("First line to read, counting from 1"),
     end_line: z.number().int().min(1).optional().describe("Last line to read"),
   }),
@@ -25,9 +27,9 @@ const SCHEMAS = {
     case_sensitive: z.boolean().optional(),
   }),
   find_files: z.object({ query: z.string().describe("Part of a file name or path; letters may be skipped") }),
-  write_file: z.object({ path, content: z.string().describe("The complete new content") }),
+  write_file: z.object({ path: filePath, content: z.string().describe("The complete new content") }),
   edit_file: z.object({
-    path,
+    path: filePath,
     old_text: z.string().min(1).describe("Text in the file now, copied exactly and occurring once"),
     new_text: z.string().describe("Text to put in its place"),
   }),
@@ -43,7 +45,7 @@ const SCHEMAS = {
 };
 
 const DESCRIPTIONS: Record<ToolName, string> = {
-  read_file: "Read a text file. Each line comes with its number and a tab in front, which are not part of the file. Long files are cut; use start_line and end_line to read on.",
+  read_file: "Read a text file. Each line comes with its number and a tab in front, which are not part of the file. Long files are cut; use start_line and end_line to read on. For a file that usually holds passwords or keys, such as .env, the person is asked first.",
   list_dir: "List the files and folders in one folder.",
   search_text: "Search the content of all project files. Returns path:line: text.",
   find_files: "Find files by name or path.",
@@ -105,15 +107,10 @@ export interface ReadResult {
   files: string[];
 }
 
-type ReadTool = Extract<ToolInput, { name: "read_file" | "list_dir" | "search_text" | "find_files" }>;
+type ReadTool = Extract<ToolInput, { name: "list_dir" | "search_text" | "find_files" }>;
 
 export async function runReadTool(tool: ReadTool, workspace: Workspace): Promise<ReadResult> {
   switch (tool.name) {
-    case "read_file": {
-      const { relative } = await workspace.resolve(tool.input.path);
-      const { content } = await workspace.read(relative);
-      return { output: numbered(content, tool.input.start_line, tool.input.end_line), files: [relative] };
-    }
     case "list_dir": {
       const { relative } = await workspace.resolve(tool.input.path || ".");
       const entries = await workspace.list(relative);
@@ -122,15 +119,21 @@ export async function runReadTool(tool: ReadTool, workspace: Workspace): Promise
     }
     case "search_text": {
       const { query, regex, case_sensitive } = tool.input;
-      const { matches, truncated } = await workspace.searchText({
+      const found = await workspace.searchText({
         query,
         ...(regex === undefined ? {} : { regex }),
         ...(case_sensitive === undefined ? {} : { caseSensitive: case_sensitive }),
         limit: 200,
+        skipSecrets: true,
       });
-      if (matches.length === 0) return { output: "No matches.", files: [] };
+      const matches = found.matches.filter((match) => !isSecretFile(path.join(workspace.root, match.path)));
+      const left = found.skipped
+        ? `[Not searched: ${found.skipped} file(s) that usually hold passwords or keys. read_file can ask the person for one of them.]`
+        : "";
+      if (matches.length === 0) return { output: `No matches.${left ? `\n${left}` : ""}`, files: [] };
       const lines = matches.map((m) => `${m.path}:${m.line}: ${m.text.trimEnd().slice(0, 300)}`);
-      if (truncated) lines.push("[There are more matches. Narrow the search.]");
+      if (found.truncated) lines.push("[There are more matches. Narrow the search.]");
+      if (left) lines.push(left);
       return { output: cap(lines.join("\n")), files: [...new Set(matches.map((m) => m.path))] };
     }
     case "find_files": {
@@ -140,7 +143,7 @@ export async function runReadTool(tool: ReadTool, workspace: Workspace): Promise
   }
 }
 
-function numbered(content: string, start = 1, end = Infinity): string {
+export function numbered(content: string, start = 1, end = Infinity): string {
   if (content === "") return "(empty file)";
   const lines = content.split("\n");
   if (lines.at(-1) === "") lines.pop();

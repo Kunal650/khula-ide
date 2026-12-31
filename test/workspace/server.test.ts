@@ -116,15 +116,15 @@ test("validates requests and hides internals", async () => {
 test("keys can be set and are never sent back or written down", async () => {
   const { server, agent, dataDir } = await startCore();
   const client = await TestClient.connect(server);
-  expect((await client.call("settings.get", {})).hasKey).toEqual({ anthropic: false, "openai-compatible": false });
+  expect((await client.call("settings.get", {})).keyedServers).toEqual([]);
   const settings = await client.call("settings.setKey", { provider: "anthropic", key: `${KEY}\n` });
-  expect(settings).toMatchObject({ hasKey: { anthropic: true }, keysPersisted: false });
-  expect(agent.deps().secrets.get("anthropic")).toBe(KEY);
+  expect(settings).toMatchObject({ keyedServers: ["https://api.anthropic.com"], keysPersisted: false });
+  expect(agent.deps().secrets.get({ provider: "anthropic" })).toBe(KEY);
   await client.call("settings.setModel", { provider: "anthropic", model: "other" });
   await client.call("settings.get", {});
   expect(client.frames.join()).not.toContain(KEY);
   for (const file of readdirSync(dataDir)) expect(readFileSync(path.join(dataDir, file), "utf8")).not.toContain(KEY);
-  expect((await client.call("settings.setKey", { provider: "anthropic", key: "" })).hasKey.anthropic).toBe(false);
+  expect((await client.call("settings.setKey", { provider: "anthropic", key: "" })).keyedServers).toEqual([]);
 });
 
 test("an untrusted project runs nothing", async () => {
@@ -134,7 +134,7 @@ test("an untrusted project runs nothing", async () => {
   const { server, agent } = await startCore();
   const client = await TestClient.connect(server);
   const info = await client.call("project.open", { root });
-  expect(info).toEqual({ root, name: path.basename(root), trusted: false, instructionsFile: "CLAUDE.md", rules: { allow: [], deny: [] } });
+  expect(info).toEqual({ root, tooWide: null, name: path.basename(root), trusted: false, instructionsFile: "CLAUDE.md", rules: { allow: [], deny: [] } });
   expect(await client.call("git.status", {})).toEqual({ isRepo: false, branch: null, files: [] });
   const refused = { code: "untrusted" };
   await expect(client.call("git.diff", { path: "a.txt", staged: false })).rejects.toMatchObject(refused);

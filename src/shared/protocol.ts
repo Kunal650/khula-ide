@@ -74,11 +74,20 @@ export interface PermissionRules {
 }
 
 export interface Settings {
+  /** The model in use. */
   model: ModelConfig;
-  /** Whether a key is available for each provider. Keys never leave the core. */
-  hasKey: Record<ProviderId, boolean>;
+  /** Every model the person saved, the one in use included. */
+  savedModels: ModelConfig[];
+  /** Servers, such as "https://api.anthropic.com", that a key is available for. Keys never leave the core. */
+  keyedServers: string[];
   /** True when keys are kept in the OS keychain (desktop), false when memory only. */
   keysPersisted: boolean;
+}
+
+/** "unknown": the server answered, but not in a way that settles it. */
+export interface ModelCheck {
+  result: "ok" | "failed" | "unknown";
+  message: string;
 }
 
 export interface ProjectInfo {
@@ -86,6 +95,8 @@ export interface ProjectInfo {
   name: string;
   /** Untrusted projects run in restricted mode: no commands, terminal, Git or auto-edit. */
   trusted: boolean;
+  /** Set when the folder holds far more than one project. */
+  tooWide: "drive" | "home" | null;
   /** Project instruction file found at the root, if any. */
   instructionsFile: string | null;
   rules: PermissionRules;
@@ -129,6 +140,8 @@ export type PermissionRequest = { id: string; sessionId: string } & (
     }
   | { kind: "command"; command: string; reason: string }
   | { kind: "plan"; plan: string }
+  /** A file that usually holds passwords or keys. Its content would go to `server`. */
+  | { kind: "read"; path: string; reason: "name" | "private-key"; server: string }
   | {
       kind: "mcp";
       server: string;
@@ -149,7 +162,14 @@ export interface PermissionReply {
 
 /** What the chat shows. Persisted, and replayed when a session is reopened. */
 export type TranscriptItem =
-  | { type: "user"; id: string; text: string; at: string }
+  | {
+      type: "user";
+      id: string;
+      text: string;
+      at: string;
+      /** Sent while the agent worked, and not read by it yet. */
+      waiting?: boolean;
+    }
   | { type: "assistant"; id: string; text: string; at: string }
   | {
       type: "tool";
@@ -177,8 +197,15 @@ export interface SessionState {
   running: boolean;
   transcript: TranscriptItem[];
   usage: Usage;
-  /** Files the agent changed since the session began, or since the last undo. */
+  /** Files the agent changed since the session began, without what was undone. */
   changedFiles: CheckpointFile[];
+  /** The latest request that changed files, which can be undone alone. */
+  lastChange: {
+    request: string;
+    files: CheckpointFile[];
+    /** Whether there are changes of earlier requests too. */
+    earlier: boolean;
+  } | null;
   pending: PermissionRequest[];
 }
 
@@ -333,23 +360,28 @@ export interface Methods {
   "window.save": [{ key: string; value: unknown }, null];
 
   "settings.get": [Record<string, never>, Settings];
+  /** Uses this model from the next request on, and saves it. */
   "settings.setModel": [ModelConfig, Settings];
+  /** Not for the model in use. */
+  "settings.forgetModel": [ModelConfig, Settings];
+  /** Asks the server, with the stored key, whether this model can be used. Sends nothing else. */
+  "settings.checkModel": [ModelConfig, ModelCheck];
   /** Asks the model server, with the stored key, which models it has. */
   "settings.models": [{ provider: ProviderId; baseUrl?: string }, string[]];
-  /** An empty key removes the stored one. */
-  "settings.setKey": [{ provider: ProviderId; key: string }, Settings];
+  /** The key is for the server at this address only. An empty key removes the stored one. */
+  "settings.setKey": [{ provider: ProviderId; baseUrl?: string; key: string }, Settings];
 
   "session.list": [{ query?: string }, SessionSummary[]];
   "session.create": [Record<string, never>, SessionState];
   "session.open": [{ id: string }, SessionState];
   "session.delete": [{ id: string }, null];
   "session.setMode": [{ id: string; mode: AgentMode }, null];
-  /** Returns at once; progress arrives as events. */
+  /** Returns at once; progress arrives as events. While the agent works, it reads the message before its next step. */
   "session.send": [{ id: string; text: string }, null];
   "session.stop": [{ id: string }, null];
   "session.reply": [{ id: string; requestId: string; reply: PermissionReply }, null];
-  /** Restores every file in changedFiles. Command side effects are not undone. */
-  "session.undo": [{ id: string }, { restored: string[] }];
+  /** Restores the files in lastChange, or all of changedFiles. Command side effects are not undone. */
+  "session.undo": [{ id: string; scope: "last" | "all" }, { restored: string[] }];
   "session.activity": [{ id: string }, ActivityEntry[]];
 }
 

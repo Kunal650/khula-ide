@@ -42,6 +42,7 @@ async function main(): Promise<void> {
     stored: init?.keys ?? {},
     persist: parent && init?.canPersist ? parent.saveKey : null,
   });
+  await keys.adoptOldKey(state.model);
   // From here on only the key ring has them, whatever a library may look for.
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.OPENAI_API_KEY;

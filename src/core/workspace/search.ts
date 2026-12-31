@@ -6,7 +6,7 @@ export interface SearchWorkerData {
   forbidden: readonly string[];
 }
 export type SearchJob =
-  | { type: "text"; source: string; flags: string; limit: number; budgetMs: number }
+  | { type: "text"; source: string; flags: string; limit: number; budgetMs: number; skipSecrets: boolean }
   | { type: "files"; query: string; limit: number; generation: number };
 export type SearchReply =
   | { type: "alive" }
@@ -126,8 +126,8 @@ export class Searcher {
     this.#generation++;
   }
 
-  async text(q: { query: string; regex?: boolean; caseSensitive?: boolean; limit?: number }):
-    Promise<{ matches: SearchMatch[]; truncated: boolean }> {
+  async text(q: { query: string; regex?: boolean; caseSensitive?: boolean; limit?: number; skipSecrets?: boolean }):
+    Promise<{ matches: SearchMatch[]; truncated: boolean; skipped?: number }> {
     if (q.query === "") return { matches: [], truncated: false };
     const source = q.regex ? q.query : q.query.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
     const flags = q.caseSensitive ? "g" : "gi";
@@ -136,7 +136,9 @@ export class Searcher {
     } catch (error) {
       throw new CoreError("bad-request", error instanceof Error ? error.message : "Invalid regular expression.");
     }
-    return this.#text.run({ type: "text", source, flags, limit: clampLimit(q.limit, DEFAULT_LIMIT), budgetMs: TEXT_BUDGET_MS });
+    return this.#text.run({
+      type: "text", source, flags, limit: clampLimit(q.limit, DEFAULT_LIMIT), budgetMs: TEXT_BUDGET_MS, skipSecrets: q.skipSecrets ?? false,
+    });
   }
 
   async files(query: string, limit?: number): Promise<string[]> {

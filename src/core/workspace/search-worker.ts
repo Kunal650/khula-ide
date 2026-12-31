@@ -8,6 +8,7 @@ import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import type { SearchMatch } from "../../shared/protocol.ts";
 import { fuzzyRank } from "./fuzzy.ts";
+import { isSecretFile } from "./secret-files.ts";
 import type { SearchJob, SearchReply, SearchWorkerData } from "./search.ts";
 import { readRegular, walkFiles } from "./walk.ts";
 
@@ -28,13 +29,19 @@ function beat(): void {
   port.postMessage({ type: "alive" } satisfies SearchReply);
 }
 
-function searchText(job: Extract<SearchJob, { type: "text" }>): { matches: SearchMatch[]; truncated: boolean } {
+function searchText(job: Extract<SearchJob, { type: "text" }>): { matches: SearchMatch[]; truncated: boolean; skipped?: number } {
   const matches: SearchMatch[] = [];
+  let skipped = 0;
+  const result = (truncated: boolean) => ({ matches, truncated, ...(job.skipSecrets ? { skipped } : {}) });
   const deadline = Date.now() + job.budgetMs;
   const pattern = new RegExp(job.source, job.flags);
   for (const file of walkFiles(root, forbidden, beat)) {
-    if (Date.now() > deadline) return { matches, truncated: true };
+    if (Date.now() > deadline) return result(true);
     beat();
+    if (job.skipSecrets && isSecretFile(path.join(root, file))) {
+      skipped++;
+      continue;
+    }
     const bytes = readRegular(path.join(root, file), MAX_FILE_BYTES);
     if (!bytes || bytes.includes(0)) continue;
     const lines = bytes.toString("utf8").replace(/^\uFEFF/, "").split(/\r\n|\n|\r/);
@@ -43,14 +50,14 @@ function searchText(job: Extract<SearchJob, { type: "text" }>): { matches: Searc
       const line = lines[i]!;
       pattern.lastIndex = 0;
       for (let hit = pattern.exec(line); hit; hit = pattern.exec(line)) {
-        if (matches.length >= job.limit) return { matches, truncated: true };
+        if (matches.length >= job.limit) return result(true);
         matches.push({ path: file, line: i + 1, column: hit.index + 1, text: excerpt(line, hit.index) });
         // An empty match would be found again at the same place for ever.
         if (hit[0] === "") pattern.lastIndex++;
       }
     }
   }
-  return { matches, truncated: false };
+  return result(false);
 }
 
 function excerpt(line: string, at: number): string {

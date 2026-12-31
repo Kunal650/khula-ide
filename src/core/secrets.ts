@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
-import type { McpServerConfig, ProviderId } from "../shared/protocol.ts";
+import { serverOf } from "../shared/models.ts";
+import { CoreError, type McpServerConfig, type ModelConfig, type ProviderId } from "../shared/protocol.ts";
 import type { Secrets } from "./interfaces.ts";
 
 type McpSecretId = `mcp:${string}`;
-export type SecretId = ProviderId | McpSecretId;
+/** `server:` and the scheme, name and port of the server that the key is for. */
+type ServerSecretId = `server:${string}`;
+/** "openai-compatible" is from before version 0.3, when one key went to whichever server was set. */
+export type SecretId = ProviderId | McpSecretId | ServerSecretId;
 export type StoredKeys = Partial<Record<SecretId, string>>;
 /** Saves one secret outside the core ("" removes it). Resolves to whether it is kept. */
 export type PersistKey = (id: SecretId, value: string) => Promise<boolean>;
@@ -13,6 +17,8 @@ const VARIABLES: Record<ProviderId, string> = {
   "openai-compatible": "OPENAI_API_KEY",
 };
 const PROVIDERS = Object.keys(VARIABLES) as ProviderId[];
+
+type Server = Pick<ModelConfig, "provider" | "baseUrl">;
 
 /**
  * The id holds a hash of what the server runs or connects to. So a secret can
@@ -28,6 +34,8 @@ function mcpPrefix(config: McpServerConfig): McpSecretId {
 /** Holds provider keys and the secrets of MCP servers in memory. A key that was entered wins over the environment. */
 export class KeyRing implements Secrets {
   readonly #environment: StoredKeys = {};
+  /** The one server that OPENAI_API_KEY is for. */
+  readonly #environmentServer: string | null;
   readonly #entered: Map<SecretId, string>;
   readonly #persist: PersistKey | null;
   #persisted: boolean;
@@ -38,6 +46,7 @@ export class KeyRing implements Secrets {
       const value = options.env?.[VARIABLES[provider]]?.trim();
       if (value) this.#environment[provider] = value;
     }
+    this.#environmentServer = serverOf({ provider: "openai-compatible", baseUrl: options.env?.OPENAI_BASE_URL ?? "" });
     this.#entered = new Map(Object.entries(options.stored ?? {}) as [SecretId, string][]);
     this.#persist = options.persist ?? null;
     this.#persisted = this.#persist !== null;
@@ -47,21 +56,46 @@ export class KeyRing implements Secrets {
     return this.#persisted;
   }
 
-  get(provider: ProviderId): string | undefined {
-    return this.#entered.get(provider) ?? this.#environment[provider];
+  /** Only the key for this very server: switching models must not show one company's key to another. */
+  get(model: Server): string | undefined {
+    if (model.provider === "anthropic") return this.#entered.get("anthropic") ?? this.#environment.anthropic;
+    const server = serverOf(model);
+    if (server === null) return undefined;
+    return this.#entered.get(`server:${server}`) ??
+      (server === this.#environmentServer ? this.#environment["openai-compatible"] : undefined);
+  }
+
+  async setFor(model: Server, value: string): Promise<void> {
+    const server = serverOf(model);
+    if (server === null) throw new CoreError("bad-request", "Enter the address of the server first.");
+    await this.set(model.provider === "anthropic" ? "anthropic" : `server:${server}`, value);
+  }
+
+  /** Until version 0.3 there was one key and one model. So the key belongs to the server of that model. */
+  async adoptOldKey(model: Server): Promise<void> {
+    const old = this.#entered.get("openai-compatible");
+    if (!old || model.provider !== "openai-compatible" || serverOf(model) === null) return;
+    if (this.get(model) === undefined) await this.setFor(model, old);
+    await this.set("openai-compatible", "");
+  }
+
+  /** Servers that a key is there for. */
+  servers(): string[] {
+    const found = [...this.#entered.keys()].flatMap((id) => (id.startsWith("server:") ? [id.slice(7)] : []));
+    if (this.get({ provider: "anthropic" })) found.push(serverOf({ provider: "anthropic" })!);
+    if (this.#environment["openai-compatible"] && this.#environmentServer) found.push(this.#environmentServer);
+    return [...new Set(found)];
+  }
+
+  values(): string[] {
+    return [...this.#entered].filter(([id]) => !id.startsWith("mcp:")).map(([, value]) => value)
+      .concat(Object.values(this.#environment).filter((value) => value !== undefined));
   }
 
   async set(id: SecretId, value: string): Promise<void> {
     if (value) this.#entered.set(id, value);
     else this.#entered.delete(id);
     if (this.#persist) this.#persisted = await this.#persist(id, value);
-  }
-
-  hasKey(): Record<ProviderId, boolean> {
-    return {
-      anthropic: this.get("anthropic") !== undefined,
-      "openai-compatible": this.get("openai-compatible") !== undefined,
-    };
   }
 
   /** The secrets this exact server may have: its name and its target both match. */

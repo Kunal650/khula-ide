@@ -41,6 +41,9 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 - **Prompt injection.** The agent is told to treat file contents and command output as
   data, but a model can be fooled. Approval is the real protection, so read
   what you approve, above all in projects you did not write.
+- **Files with secrets are known by their name.** The agent asks before it reads `.env`, private keys
+  and similar files, but a password inside an ordinary file is not noticed, and a command you allow can
+  read any file.
 - **Your model provider sees what is sent.** The activity log shows which files.
 
 Session history, including file contents the agent read, is stored unencrypted in

@@ -120,10 +120,10 @@ export async function reply(requestId: string, answer: PermissionReply): Promise
   }
 }
 
-export async function undoAll(): Promise<void> {
+export async function undo(scope: "last" | "all"): Promise<void> {
   const { session } = store.state;
   if (!session) return;
-  const result = await attempt(() => rpc.call("session.undo", { id: session.id }));
+  const result = await attempt(() => rpc.call("session.undo", { id: session.id, scope }));
   if (result) toast(result.restored.length === 1 ? "Restored 1 file." : `Restored ${result.restored.length} files.`);
 }
 
@@ -153,7 +153,7 @@ function put(item: TranscriptItem): void {
   speakFinished(!store.state.session?.running);
 }
 
-const REQUEST_NAMES = { edit: "a file change", command: "a command", plan: "a plan", mcp: "the use of an MCP tool" } as const;
+const REQUEST_NAMES = { edit: "a file change", command: "a command", plan: "a plan", mcp: "the use of an MCP tool", read: "a file that may hold passwords" } as const;
 
 export function listenToSession(): void {
   rpc.on("session.item", ({ sessionId, item }) => {

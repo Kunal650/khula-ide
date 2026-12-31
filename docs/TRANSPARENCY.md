@@ -24,7 +24,7 @@ token counts, tool calls and decisions, or export them as JSON.
 
 | | |
 |---|---|
-| Tested on Linux | More than 300 unit and integration tests; 17 flows through the window; a complete bug fix with approval, test run, MCP tool, language support and undo, in the browser, desktop and packaged versions |
+| Tested on Linux | More than 300 unit and integration tests; 26 flows through the window; a complete bug fix with approval, test run, MCP tool, language support and undo, in the browser, desktop and packaged versions |
 | Windows and macOS | GitHub runs the tests and the bug fix there on every change; [see the results](https://github.com/Kunal650/khula-ide/actions). No person has used Khula on them yet |
 | Tested only against local stand-ins | Both model connections, through the official SDKs. First real use, 31 December 2026: with 0.2.1 on Windows, Gemini (`gemini-4-hydrogen`) wrote a function and its test and ran the test, each step approved by hand. 0.2.0 failed on the second step. **One small task with one model**; Claude and local models have not been tried for real |
 | Not tested | Saving keys in a system keychain, screen readers, very large projects |

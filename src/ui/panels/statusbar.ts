@@ -89,6 +89,7 @@ export function statusBar(): HTMLElement {
     if (!project) return fill(left);
     fill(left,
       item(`${project.root}. Open another folder`, () => runCommand("open-folder"), icon("files", 14), label(project.name)),
+      project.trusted && project.tooWide ? h("button", { type: "button", class: "status-item status-restricted", title: "Trust covers everything in this folder. See why that is a risk", onclick: openTrustPrompt }, icon("warn", 13), project.tooWide === "drive" ? "Whole drive trusted" : "Home folder trusted") : null,
       project.trusted ? null : h("button", { type: "button", class: "status-item status-restricted", title: "Commands, terminal, Git, auto-edit, language support and MCP tools are off", onclick: openTrustPrompt }, icon("lock", 13), "Restricted mode"),
       git?.isRepo ? item(`${git.files.length} changed files`, () => { void refreshGit(); runCommand("show-git"); },
         icon("branch", 14), label(git.branch ?? "no branch"), git.files.length ? h("span", { class: "count" }, git.files.length) : null) : null,

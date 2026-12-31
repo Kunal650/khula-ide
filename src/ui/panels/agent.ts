@@ -1,9 +1,10 @@
 /** The agent panel: conversation, requests for approval, changed files and composer. */
 import { fill, h } from "../lib/dom.ts";
+import type { Child } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
 import { label } from "../lib/visible.ts";
 import { confirmDanger } from "../parts/dialog.ts";
-import { newSession, undoAll } from "../session.ts";
+import { newSession, undo } from "../session.ts";
 import { store, transcript } from "../state.ts";
 import { openActivity } from "./activity.ts";
 import { composer, focusComposer } from "./composer.ts";
@@ -41,9 +42,18 @@ function renderRequests(): void {
   stickToEnd();
 }
 
+function confirmUndo(title: string, count: number, who: string, yes: string, about: Child[] = []): Promise<boolean> {
+  const one = count === 1;
+  return confirmDanger(title, [
+    ...about,
+    h("p", null, `This puts ${one ? "1 file" : `${count} files`} back to how ${one ? "it was" : "they were"} before ${who} changed ${one ? "it" : "them"}. Your own later edits to ${one ? "that file" : "those files"} are lost too.`),
+    h("p", null, h("strong", null, "Side effects of commands are not undone"), ": files they wrote, packages they installed and anything they sent stay as they are."),
+  ], yes);
+}
+
 function changedFiles(): HTMLElement {
   const strip = h("details", { class: "changed" });
-  store.watch((s) => [s.session?.changedFiles, s.session?.running], (files, running) => {
+  store.watch((s) => [s.session?.changedFiles, s.session?.lastChange, s.session?.running], (files, last, running) => {
     strip.hidden = !files?.length;
     if (!files?.length) return;
     const count = files.length === 1 ? "1 file" : `${files.length} files`;
@@ -52,13 +62,17 @@ function changedFiles(): HTMLElement {
       h("ul", null, files.map((file) => h("li", null,
         h("button", { type: "button", class: "file-link", onclick: () => void openFile(file.path) }, label(file.path)),
         file.created ? h("small", null, "new") : null))),
-      h("button", { type: "button", class: "button button-small", disabled: running, title: running ? "Stop the agent first" : null, onclick: async () => {
-        const sure = await confirmDanger("Undo all agent edits?", [
-          h("p", null, `This puts ${count} back to how ${files.length === 1 ? "it was" : "they were"} before the agent touched ${files.length === 1 ? "it" : "them"}. Your own later edits to ${files.length === 1 ? "that file" : "those files"} are lost too.`),
-          h("p", null, h("strong", null, "Side effects of commands are not undone"), ": files they wrote, packages they installed and anything they sent stay as they are."),
-        ], "Undo all edits");
-        if (sure) await undoAll();
-      } }, icon("undo", 14), "Undo all agent edits"));
+      h("div", { class: "row" },
+        // With one request, both would do the same.
+        last?.earlier ? h("button", { type: "button", class: "button button-small", disabled: running, title: running ? "Stop the agent first" : null, onclick: async () => {
+          if (await confirmUndo("Undo the last request?", last.files.length, "that request", "Undo last request", [
+            last.request ? h("p", null, "The request: ", h("q", null, label(last.request))) : null,
+            h("ul", null, last.files.map((file) => h("li", null, h("code", null, label(file.path))))),
+          ])) await undo("last");
+        } }, icon("undo", 14), "Undo last request") : null,
+        h("button", { type: "button", class: "button button-small", disabled: running, title: running ? "Stop the agent first" : null, onclick: async () => {
+          if (await confirmUndo("Undo all agent edits?", files.length, "the agent", "Undo all edits")) await undo("all");
+        } }, icon("undo", 14), "Undo all agent edits")));
   });
   return strip;
 }

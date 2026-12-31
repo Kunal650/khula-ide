@@ -11,7 +11,7 @@ import { call, calls, type Harness, harness, until } from "./helpers.ts";
 const write = (path: string, content: string) => call("write_file", { path, content });
 const read = (path: string) => call("read_file", { path });
 const auto = (h: Harness) => h.service["session.setMode"]({ id: h.id, mode: "auto-edit" });
-const undo = (h: Harness) => h.service["session.undo"]({ id: h.id });
+const undo = (h: Harness, scope: "last" | "all" = "all") => h.service["session.undo"]({ id: h.id, scope });
 const sessionPath = async (h: Harness) => {
   const base = path.join(h.dataDir, "sessions");
   return path.join(base, (await readdir(base))[0]!, h.id);
@@ -78,11 +78,67 @@ describe("a turn", () => {
     expect(beyond!.isError).toBe(true);
   });
 
-  test("a second message while running is refused", async () => {
+  test("a message sent during the work is read with the next step", async () => {
+    const h = await harness();
+    h.provider.steps.push(calls(write("a.txt", "a")));
+    const request = await h.runUntilAsked("first");
+    await h.service["session.send"]({ id: h.id, text: "and be brief" });
+    expect((await h.state()).transcript.at(-1)).toMatchObject({ type: "user", text: "and be brief", waiting: true });
+    expect(h.provider.requests).toHaveLength(1);
+    await h.reply(request, { decision: "deny" });
+    const state = await h.idle();
+    expect(h.provider.requests).toHaveLength(2);
+    const last = h.provider.last.messages.at(-1)!;
+    expect(last.role === "user" && last.parts[0]).toMatchObject({ type: "tool-result" });
+    expect(texts(last)).toContain("and be brief");
+    expect(state.transcript.filter((i) => i.type === "user")).toMatchObject([{ text: "first" }, { text: "and be brief" }]);
+    expect(JSON.stringify(state)).not.toContain("waiting");
+    const { sessionId: _, ...seen } = replay(h) as Record<string, unknown>;
+    expect({ ...seen, id: h.id }).toEqual(state);
+  });
+
+  test("one sent during the last answer is answered in the same turn", async () => {
+    const h = await harness();
+    h.provider.steps.push(async () => {
+      await h.service["session.send"]({ id: h.id, text: "one more" });
+      return { text: "Done." };
+    });
+    await h.run();
+    expect(h.provider.requests).toHaveLength(2);
+    expect(texts(h.provider.last.messages.at(-1))).toContain("one more");
+  });
+
+  test("one that was not read before a stop goes along with the next, also after a restart", async () => {
     const h = await harness();
     h.provider.steps.push(calls(write("a.txt", "a")));
     await h.runUntilAsked();
-    await expect(h.service["session.send"]({ id: h.id, text: "x" })).rejects.toMatchObject({ code: "busy" });
+    await h.service["session.send"]({ id: h.id, text: "early" });
+    await h.service["session.stop"]({ id: h.id });
+    const state = await h.idle();
+    expect(state.transcript.at(-1)).toMatchObject({ type: "notice", text: expect.stringContaining("not read your last message") });
+    expect(h.provider.requests).toHaveLength(1);
+    h.restart();
+    await h.run("late");
+    expect(texts(h.provider.last.messages.at(-1))).toMatch(/early[^]*late$/);
+    expect(JSON.stringify(await h.state())).not.toContain("waiting");
+  });
+
+  test("messages sent as a turn ends are never lost", async () => {
+    const h = await harness();
+    for (let i = 0; i < 20; i++) {
+      await h.service["session.send"]({ id: h.id, text: `first ${i}` });
+      await until(() => h.provider.requests.length > 0);
+      for (let n = 0; n < i % 5; n++) await new Promise((r) => setTimeout(r, 1));
+      await h.service["session.send"]({ id: h.id, text: `second ${i}` });
+      await h.idle();
+      expect(texts(h.provider.last.messages.at(-1))).toContain(`second ${i}`);
+    }
+  });
+
+  test("undo and empty messages are refused while running", async () => {
+    const h = await harness();
+    h.provider.steps.push(calls(write("a.txt", "a")));
+    await h.runUntilAsked();
     await expect(undo(h)).rejects.toMatchObject({ code: "busy" });
     await expect(h.service["session.send"]({ id: h.id, text: " " })).rejects.toMatchObject({ code: "bad-request" });
   });
@@ -276,6 +332,50 @@ describe("undo", () => {
     expect(await readFile(path.join(backups, stamp!, "a.txt"), "utf8")).toBe("agent and mine");
   });
 
+  test("the last request alone can be undone, then the one before", async () => {
+    const h = await harness();
+    await h.write("a.txt", "0");
+    await auto(h);
+    h.provider.steps.push(calls(write("a.txt", "1")), { text: "ok" });
+    expect((await h.run("one")).lastChange).toEqual({ request: "one", files: [{ path: "a.txt", created: false }], earlier: false });
+    h.provider.steps.push(calls(write("a.txt", "2"), write("b.txt", "2")), { text: "ok" });
+    await h.run("two");
+    await h.write("a.txt", "2 and mine");
+    h.provider.steps.push(calls(write("a.txt", "3"), write("a.txt", "3b"), write("c.txt", "3")), { text: "ok" });
+    const third = await h.run("three");
+    await h.run("only a question");
+    expect(third.lastChange).toMatchObject({ request: "three", files: [{ path: "a.txt" }, { path: "c.txt", created: true }], earlier: true });
+    expect(third.changedFiles.map((f) => f.path)).toEqual(["a.txt", "b.txt", "c.txt"]);
+    h.restart();
+    expect((await undo(h, "last")).restored.sort()).toEqual(["a.txt", "c.txt"]);
+    expect(await h.read("a.txt")).toBe("2 and mine");
+    expect(await h.read("b.txt")).toBe("2");
+    expect(existsSync(path.join(h.root, "c.txt"))).toBe(false);
+    expect((await h.state()).lastChange).toMatchObject({ request: "two" });
+    await undo(h, "last");
+    expect(await h.read("a.txt")).toBe("1");
+    expect(existsSync(path.join(h.root, "b.txt"))).toBe(false);
+    await undo(h, "last");
+    expect(await h.read("a.txt")).toBe("0");
+    expect(await undo(h, "last")).toEqual({ restored: [] });
+  });
+
+  test("undoing all goes back past every request and keeps the newest text as a copy", async () => {
+    const h = await harness();
+    await h.write("a.txt", "0");
+    await auto(h);
+    for (const text of ["1", "2"]) {
+      h.provider.steps.push(calls(write("a.txt", text)), { text: "ok" });
+      await h.run(text);
+    }
+    expect(await undo(h)).toEqual({ restored: ["a.txt"] });
+    expect(await h.read("a.txt")).toBe("0");
+    expect(await h.state()).toMatchObject({ changedFiles: [], lastChange: null });
+    const backups = path.join(await sessionPath(h), "backups");
+    const [stamp] = await readdir(backups);
+    expect(await readFile(path.join(backups, stamp!, "a.txt"), "utf8")).toBe("2");
+  });
+
   test("starts over after an undo", async () => {
     const h = await harness();
     await h.write("a.txt", "v1");
@@ -341,7 +441,7 @@ describe("sessions on disk", () => {
       const h = await harness();
       const bad = { id: id as string };
       await writeFile(path.join(h.dataDir, "keep"), "");
-      for (const method of ["session.open", "session.delete", "session.stop", "session.undo", "session.activity"] as const) {
+      for (const method of ["session.open", "session.delete", "session.stop", "session.activity"] as const) {
         await expect(h.service[method](bad)).rejects.toMatchObject({ code: "bad-request" });
       }
       expect(existsSync(path.join(h.dataDir, "keep"))).toBe(true);

@@ -5,6 +5,7 @@ import type { AgentDeps, AgentService } from "./interfaces.ts";
 import { LanguageService } from "./lsp/index.ts";
 import { McpService } from "./mcp/index.ts";
 import { Project } from "./project.ts";
+import { checkModel } from "./providers/check.ts";
 import { listModels } from "./providers/index.ts";
 import { ProviderError } from "./providers/types.ts";
 import { paramSchemas } from "./schemas.ts";
@@ -160,7 +161,7 @@ export class Core {
 
   #settings(): Settings {
     const { state, keys } = this.#options;
-    return { model: state.model, hasKey: keys.hasKey(), keysPersisted: keys.persisted };
+    return { model: state.model, savedModels: [...state.savedModels], keyedServers: keys.servers(), keysPersisted: keys.persisted };
   }
 
   readonly #handlers: Handlers = {
@@ -266,13 +267,19 @@ export class Core {
     },
     "settings.models": async ({ provider, baseUrl }) => {
       try {
-        return await listModels({ provider, model: "", ...(baseUrl ? { baseUrl } : {}) }, this.#options.keys.get(provider));
+        const config = { provider, model: "", ...(baseUrl ? { baseUrl } : {}) };
+        return await listModels(config, this.#options.keys.get(config));
       } catch (error) {
         throw error instanceof ProviderError ? new CoreError("failed", error.message) : error;
       }
     },
-    "settings.setKey": async ({ provider, key }) => {
-      await this.#options.keys.set(provider, key);
+    "settings.forgetModel": async (model) => {
+      await this.#options.state.forgetModel(model);
+      return this.#settings();
+    },
+    "settings.checkModel": (model) => checkModel(model, this.#options.keys.get(model)),
+    "settings.setKey": async ({ provider, baseUrl, key }) => {
+      await this.#options.keys.setFor({ provider, ...(baseUrl ? { baseUrl } : {}) }, key);
       return this.#settings();
     },
   };

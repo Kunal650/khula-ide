@@ -63,6 +63,7 @@ export class Project {
       root: this.root,
       name: path.basename(this.root) || this.root,
       ...structuredClone(this.#state.project(this.root)),
+      tooWide: tooWide(this.root),
       instructionsFile: INSTRUCTION_FILES.find((name) => this.#isOwnFile(name)) ?? null,
     };
   }
@@ -80,6 +81,24 @@ export class Project {
   close(): void {
     this.#watcher.close();
     this.files.close();
+  }
+}
+
+/** A whole drive, or a folder with everything of the person in it. Trust would cover all of that. */
+export function tooWide(root: string, home = homedir(), platform = process.platform): ProjectInfo["tooWide"] {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  if (paths.parse(root).root.length >= root.length) return "drive";
+  if (platform === "darwin" && /^\/Volumes\/[^/]+$/.test(root)) return "drive";
+  // "C:\\Users" and "/home" hold the home folder too.
+  const inside = paths.relative(root, realHome(home));
+  return !inside.startsWith("..") && !paths.isAbsolute(inside) ? "home" : null;
+}
+
+function realHome(home: string): string {
+  try {
+    return realpathSync.native(home);
+  } catch {
+    return home;
   }
 }
 

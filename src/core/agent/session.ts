@@ -5,7 +5,7 @@ import path from "node:path";
 import type { AgentDeps, McpTool, Workspace } from "../interfaces.ts";
 import {
   CoreError,
-  type ActivityEntry, type AgentMode, type PermissionReply, type PermissionRequest, type ProjectInfo,
+  type ActivityEntry, type AgentMode, type CheckpointFile, type PermissionReply, type PermissionRequest, type ProjectInfo,
   type SessionState, type TranscriptItem,
 } from "../../shared/protocol.ts";
 import { publicUrl, redact } from "../providers/errors.ts";
@@ -13,11 +13,12 @@ import {
   ProviderError,
   type Message, type ModelResponse, type ProviderFactory, type ToolCall, type ToolResult, type ToolSpec, type UserPart,
 } from "../providers/types.ts";
-import { type ActionHost, type Outcome, type Question, editFile, executeCommand, useMcpTool } from "./actions.ts";
+import { type ActionHost, type Outcome, type Question, editFile, executeCommand, readForModel, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
 import { continuation, modeNote, note, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
-import { ActivityLog, closeToolCalls, type SessionData, sessionDir, writeAtomic } from "./store.ts";
+import { isSecretFile } from "../workspace/secret-files.ts";
+import { ActivityLog, type Checkpoint, closeToolCalls, type SessionData, sessionDir, writeAtomic } from "./store.ts";
 import { parseTool, runReadTool, type ToolInput, toolSpecs, toolTitle } from "./tools.ts";
 
 const DEFAULT_CONTEXT_LIMIT = 150_000;
@@ -66,6 +67,8 @@ export class AgentSession {
   readonly #pending = new Map<string, Pending>();
   #controller: AbortController | null = null;
   #run: Promise<void> = Promise.resolve();
+  /** The turn reads no more messages, but has not quite ended. */
+  #closing = false;
   #undoing = false;
   #deleted = false;
   #saving: Promise<void> = Promise.resolve();
@@ -96,18 +99,24 @@ export class AgentSession {
 
   async send(text: string): Promise<void> {
     if (typeof text !== "string" || !text.trim()) throw new CoreError("bad-request", "The message is empty.");
+    if (this.#closing) await this.#run;
+    if (this.#controller && !this.#closing) return this.#sendWhileRunning(text);
     this.#assertIdle();
     this.#project();
     const controller = new AbortController();
     this.#controller = controller;
     const { data } = this;
     data.offersPlan = this.#mode() === "plan";
-    data.lastRequest = text;
+    data.lastRequest = "";
     data.updatedAt = new Date().toISOString();
     if (!data.transcript.some((item) => item.type === "user")) data.title = titleFrom(text);
     this.#system = null;
-    data.history.push({ role: "user", parts: [...this.#takeNotes(), { type: "text", text }] });
+    // Notes first: they are about what came before.
+    const parts = [...this.#takeNotes(), ...this.#takeWaiting()];
+    data.lastRequest = joined(data.lastRequest, text);
+    data.history.push({ role: "user", parts: [...parts, { type: "text", text }] });
     const item = this.#addItem({ type: "user", text });
+    data.turn = item.id;
     try {
       await this.save();
     } catch (error) {
@@ -119,6 +128,21 @@ export class AgentSession {
     this.#emitItem(item);
     this.#emitStatus();
     this.#run = this.#turn(controller.signal);
+  }
+
+  /** The agent reads it with the results of the tools it is using now, or right after its answer. */
+  async #sendWhileRunning(text: string): Promise<void> {
+    this.#project();
+    const item = this.#addItem({ type: "user", text, waiting: true });
+    try {
+      await this.save();
+    } catch (error) {
+      if (item.waiting) {
+        this.data.transcript.splice(this.data.transcript.indexOf(item), 1);
+        throw new CoreError("failed", `The session could not be saved: ${errorText(error)}`);
+      }
+    }
+    this.#emitItem(item);
   }
 
   async stop(): Promise<void> {
@@ -140,7 +164,7 @@ export class AgentSession {
     this.data.mode = mode;
     if (mode === "plan") {
       for (const { request, settle } of [...this.#pending.values()]) {
-        if (request.kind !== "plan") settle({ decision: "deny", feedback: "I switched to plan mode." });
+        if (request.kind !== "plan" && request.kind !== "read") settle({ decision: "deny", feedback: "I switched to plan mode." });
       }
     }
     await this.save();
@@ -167,11 +191,23 @@ export class AgentSession {
     pending.settle(structuredClone(reply));
   }
 
-  async undo(): Promise<string[]> {
+  /** What each file was before the first of these requests touched it. */
+  #originals(points: readonly Checkpoint[]): Checkpoint[] {
+    return points.filter((point, i) => points.findIndex((other) => other.path === point.path) === i);
+  }
+
+  /** Those of the latest request that changed something. */
+  #lastPoints(): Checkpoint[] {
+    const { checkpoints } = this.data;
+    return checkpoints.filter((point) => point.turn === checkpoints.at(-1)?.turn);
+  }
+
+  async undo(scope: "last" | "all"): Promise<string[]> {
     this.#assertIdle();
     this.#project();
     const { data } = this;
-    if (data.checkpoints.length === 0) return [];
+    const chosen = scope === "last" ? this.#lastPoints() : [...data.checkpoints];
+    if (chosen.length === 0) return [];
     this.#undoing = true;
     try {
       const workspace = this.#workspace();
@@ -179,7 +215,7 @@ export class AgentSession {
       const restored: string[] = [];
       const failed: string[] = [];
       // Latest first: one file can be reached under two names, through a link.
-      for (const point of data.checkpoints.toReversed()) {
+      for (const point of this.#originals(chosen).toReversed()) {
         try {
           const target = await resolveForWrite(workspace, point.path);
           const exists = await workspace.exists(target.relative);
@@ -191,19 +227,19 @@ export class AgentSession {
             await workspace.delete(target.relative);
           }
           restored.push(point.path);
-          data.checkpoints.splice(data.checkpoints.indexOf(point), 1);
+          data.checkpoints = data.checkpoints.filter((other) => other.path !== point.path || !chosen.includes(other));
         } catch (error) {
           failed.push(`${point.path} (${errorText(error)})`);
         }
       }
       if (restored.length > 0) {
-        data.notes.push(`The person undid your changes to these files, which are now as they were before you changed them: ${restored.join(", ")}. Read them again before you edit them.`);
+        data.notes.push(`The person undid your changes to these files, which are now as they were before ${scope === "last" ? "your last request that changed files" : "you changed them"}: ${restored.join(", ")}. Read them again before you edit them.`);
         this.#emitItem(this.#addItem({
           type: "notice", level: "info",
-          text: `Undid the agent's changes to ${restored.join(", ")}. The versions before the undo are kept in ${backups}.`,
+          text: `Undid the agent's changes to ${restored.join(", ")}${scope === "last" ? " from the last request" : ""}. The versions before the undo are kept in ${backups}.`,
         }));
       }
-      await this.#record("undo", `Undid changes to ${restored.length} file(s)`, { restored, failed, backups });
+      await this.#record("undo", `Undid changes to ${restored.length} file(s)`, { scope, restored, failed, backups });
       await this.save();
       this.#emitStatus();
       if (failed.length > 0) throw new CoreError("failed", `Not everything could be restored: ${failed.join("; ")}`);
@@ -237,7 +273,15 @@ export class AgentSession {
     let ending: { level: "info" | "error"; text: string } | null = null;
     try {
       await this.#offerMcp(signal);
-      ending = await this.#loop(signal);
+      for (;;) {
+        ending = await this.#loop(signal);
+        if (ending?.level === "error" || !this.data.transcript.some(isWaiting)) break;
+        if (ending) this.#notice(ending.level, ending.text);
+        this.data.history.push({ role: "user", parts: [...this.#takeNotes(), ...this.#takeWaiting()] });
+        await this.save();
+      }
+      // From here on a message starts a turn of its own.
+      this.#closing = true;
     } catch (error) {
       if (signal.aborted) {
         ending = { level: "info", text: "Stopped." };
@@ -248,6 +292,10 @@ export class AgentSession {
           kind: error instanceof ProviderError ? error.kind : "failed",
         }).catch(() => {});
       }
+    }
+    this.#closing = true;
+    if (ending && this.data.transcript.some(isWaiting)) {
+      ending.text += " The agent has not read your last message yet. It will read it together with the next one you send.";
     }
     closeToolCalls(this.data, "Not run: the turn ended before this.");
     for (const item of this.data.transcript) {
@@ -261,6 +309,7 @@ export class AgentSession {
     this.data.updatedAt = new Date().toISOString();
     await this.save().catch(() => {});
     this.#controller = null;
+    this.#closing = false;
     this.#emitStatus();
   }
 
@@ -394,7 +443,7 @@ export class AgentSession {
   ): Promise<ModelResponse> {
     const { data } = this;
     const config = this.#deps.getModel();
-    const provider = this.#providerFactory(config, this.#deps.secrets.get(config.provider));
+    const provider = this.#providerFactory(config, this.#deps.secrets.get(config));
     const system = await this.#systemText();
     const rawKey = hash([config.provider, config.model, provider.endpoint, system, tools, data.rawEpoch]);
     const messages = withValidRaw(history, rawKey);
@@ -459,6 +508,8 @@ export class AgentSession {
     let instructions: { file: string; text: string } | null = null;
     if (trusted && instructionsFile) {
       try {
+        const { absolute } = await this.#workspace().resolve(instructionsFile);
+        if (isSecretFile(absolute)) throw new CoreError("failed", "it is a link to a file that usually holds passwords or keys.");
         const { content } = await this.#workspace().read(instructionsFile);
         instructions = { file: instructionsFile, text: content.slice(0, MAX_INSTRUCTIONS) };
         this.data.newFiles.push(instructionsFile);
@@ -511,7 +562,7 @@ export class AgentSession {
     data.history = [{
       role: "user",
       parts: [
-        { type: "text", text: continuation({ summary, request: data.lastRequest, changedFiles: data.checkpoints.map((c) => c.path) }) },
+        { type: "text", text: continuation({ summary, request: data.lastRequest, changedFiles: this.#originals(data.checkpoints).map((c) => c.path) }) },
         ...this.#takeNotes(),
       ],
     }];
@@ -577,7 +628,7 @@ export class AgentSession {
       this.#emitItem(item);
       this.#emitStatus();
     }
-    data.history.push({ role: "user", parts: [...data.results, ...this.#takeNotes()] });
+    data.history.push({ role: "user", parts: [...data.results, ...this.#takeNotes(), ...(signal.aborted ? [] : this.#takeWaiting())] });
     data.results = [];
     await this.save();
     return bad === calls.length;
@@ -607,12 +658,22 @@ export class AgentSession {
         if (this.#mode() === "plan") await this.#switchMode("ask");
         return { status: "done", output: PLAN_OK };
       }
+      case "read_file": {
+        const { files, ...outcome } = await abortable(readForModel(this.#host(signal), tool), signal);
+        this.data.newFiles.push(...files);
+        return outcome;
+      }
       default: {
         const { output, files } = await abortable(runReadTool(tool, this.#workspace()), signal);
         this.data.newFiles.push(...files);
         return { status: "done", output };
       }
     }
+  }
+
+  #modelServer(): string {
+    const { provider, baseUrl } = this.#deps.getModel();
+    return provider === "anthropic" ? "Anthropic" : baseUrl ? publicUrl(baseUrl) : "OpenAI";
   }
 
   #host(signal: AbortSignal): ActionHost {
@@ -624,6 +685,7 @@ export class AgentSession {
       mode: () => this.#mode(),
       switchMode: (mode) => this.#switchMode(mode),
       ask: (question) => this.#ask(question, signal),
+      modelServer: () => this.#modelServer(),
       decided: (decision, by, what) => this.#record("permission", `${decision === "allow" ? "Allowed" : "Denied"} by ${by}: ${what}`, { decision, by }),
       notice: async (level, text) => this.#notice(level, text),
       sending: ({ server, name }, input) => this.#record("tool", `Sent input to the MCP server ${server} (${name})`, { server, tool: name, input }),
@@ -632,11 +694,11 @@ export class AgentSession {
   }
 
   async #checkpoint(file: string, original: Uint8Array | null): Promise<{ discard(): Promise<void> }> {
-    const { checkpoints } = this.data;
-    if (checkpoints.some((c) => c.path === file)) return { discard: async () => {} };
+    const { checkpoints, turn } = this.data;
+    if (checkpoints.some((c) => c.path === file && c.turn === turn)) return { discard: async () => {} };
     const copy = original ? randomUUID() : null;
     if (original && copy) await writeAtomic(path.join(this.dir, "checkpoints", copy), original);
-    const point = { path: file, created: original === null, copy };
+    const point = { path: file, created: original === null, copy, turn };
     checkpoints.push(point);
     // On disk before the file changes, so that a crash cannot lose the original.
     await this.save();
@@ -659,7 +721,7 @@ export class AgentSession {
     this.#pending.delete(id);
     this.#emitStatus();
     const what = question.kind === "edit" ? `edit ${question.path}` : question.kind === "command" ? `run ${question.command}`
-      : question.kind === "mcp" ? `use ${question.server}: ${question.tool}` : "plan";
+      : question.kind === "mcp" ? `use ${question.server}: ${question.tool}` : question.kind === "read" ? `read ${question.path}` : "plan";
     const by = signal.aborted ? "stop" : "person";
     await this.#record("permission", `${reply.decision === "deny" ? "Denied" : "Allowed"} by ${by}: ${what}`, { ...reply, by });
     return reply;
@@ -710,6 +772,17 @@ export class AgentSession {
     return notes.map((text) => ({ type: "text", text }));
   }
 
+  /** Messages sent while the agent worked, for the next user message. */
+  #takeWaiting(): UserPart[] {
+    const { data } = this;
+    return data.transcript.filter(isWaiting).flatMap((item): UserPart[] => {
+      delete item.waiting;
+      this.#emitItem(item);
+      data.lastRequest = joined(data.lastRequest, item.text);
+      return [{ type: "text", text: note("The person sent this while you were working:") }, { type: "text", text: item.text }];
+    });
+  }
+
   #addItem<T extends TranscriptItem extends infer I ? (I extends unknown ? Omit<I, "id" | "at"> : never) : never>(
     item: T,
   ): Extract<TranscriptItem, { type: T["type"] }> {
@@ -733,9 +806,17 @@ export class AgentSession {
       mode: this.#mode(),
       running: this.running,
       usage: this.data.usage,
-      changedFiles: this.data.checkpoints.map(({ path, created }) => ({ path, created })),
+      changedFiles: this.#originals(this.data.checkpoints).map(fileOf),
+      lastChange: this.#lastChange(),
       pending: [...this.#pending.values()].map((p) => p.request),
     };
+  }
+
+  #lastChange(): SessionState["lastChange"] {
+    const points = this.#lastPoints();
+    if (points.length === 0) return null;
+    const message = this.data.transcript.find((item) => item.type === "user" && item.id === points[0]!.turn);
+    return { request: message?.type === "user" ? titleFrom(message.text) : "", files: points.map(fileOf), earlier: points.length < this.data.checkpoints.length };
   }
 
   #emitStatus(): void {
@@ -754,12 +835,18 @@ export class AgentSession {
   }
 
   #redact(text: string): string {
-    const { secrets } = this.#deps;
-    return redact(text, [secrets.get("anthropic"), secrets.get("openai-compatible")]);
+    return redact(text, this.#deps.secrets.values());
   }
 }
 
 // ------------------------------------------------------------------ functions
+
+const joined = (...texts: string[]): string => texts.filter(Boolean).join("\n\n");
+
+const isWaiting = (item: TranscriptItem): item is Extract<TranscriptItem, { type: "user" }> =>
+  item.type === "user" && item.waiting === true;
+
+const fileOf = ({ path, created }: Checkpoint): CheckpointFile => ({ path, created });
 
 function titleFrom(text: string): string {
   const line = text.trim().split("\n")[0]!.replace(/\s+/g, " ").trim();

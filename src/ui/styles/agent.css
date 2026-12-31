@@ -102,6 +102,7 @@ label.hunk-head { cursor: pointer; }
 .changed li { display: flex; gap: 8px; }
 .changed li button { overflow-wrap: anywhere; }
 .changed .button { margin-bottom: 4px; }
+.message-waiting { display: block; margin-top: 4px; color: var(--quiet); font-size: 12px; }
 
 /* Composer */
 .composer { flex: none; padding: var(--s2) var(--s3) var(--s2); display: grid; gap: 6px; }
@@ -109,6 +110,9 @@ label.hunk-head { cursor: pointer; }
 .modes { display: inline-flex; padding: 2px; border-radius: 8px; background: var(--hover); }
 .modes button { padding: 2px 10px; border-radius: 6px; font-size: 12px; line-height: 20px; color: var(--ink-2); }
 .modes button[aria-checked="true"] { background: var(--raised); color: var(--ink); font-weight: 600; box-shadow: 0 0 0 1px var(--control-line); }
+.model-button { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 8px; border-radius: 6px; font-size: 12px; line-height: 20px; color: var(--ink-2); }
+.model-button:hover { background: var(--hover); color: var(--ink); }
+.model-button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mode-meaning { flex: 1 1 150px; font-size: 12px; color: var(--ink-2); line-height: 1.35; }
 .setup-note { padding: 6px 10px; border-radius: 6px; background: var(--clay-soft); }
 .composer-box { display: flex; align-items: flex-end; gap: 6px; padding: 5px; border-radius: 12px; border: 1px solid var(--control-line); background: var(--paper); }

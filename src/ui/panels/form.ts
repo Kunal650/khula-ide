@@ -12,7 +12,7 @@ export function field(text: string, control: HTMLElement, hint?: Child): HTMLEle
 }
 
 /** A line under a form that says how saving went. */
-export function outcome(busy = "Saving\u2026"): { element: HTMLElement; run: (action: () => Promise<unknown>, done: string) => Promise<boolean> } {
+export function outcome(busy = "Saving\u2026"): { element: HTMLElement; run: (action: () => Promise<unknown>, done: string | (() => string)) => Promise<boolean> } {
   const element = h("p", { class: "outcome" });
   return {
     element,
@@ -21,8 +21,9 @@ export function outcome(busy = "Saving\u2026"): { element: HTMLElement; run: (ac
       element.textContent = busy;
       try {
         await action();
-        element.textContent = done;
-        announce(done);
+        const text = typeof done === "string" ? done : done();
+        element.textContent = text;
+        announce(text);
         return true;
       } catch (error) {
         element.classList.add("failed");

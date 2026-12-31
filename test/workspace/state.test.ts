@@ -1,3 +1,4 @@
+import { tooWide } from "../../src/core/project.ts";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -71,16 +72,75 @@ test("a damaged file is kept aside and grants nothing", async () => {
 test("an entered key wins over the environment, and removing it goes back", async () => {
   const saved: unknown[] = [];
   const keys = new KeyRing({ env: { ANTHROPIC_API_KEY: "from-environment" }, persist: async (...args) => saved.push(args) > 1 });
-  expect(keys.get("anthropic")).toBe("from-environment");
+  expect(keys.get({ provider: "anthropic" })).toBe("from-environment");
   expect(keys.persisted).toBe(true);
   await keys.set("anthropic", "entered-key");
   expect(keys.persisted).toBe(false); // The app said that it could not store it.
-  expect(keys.get("anthropic")).toBe("entered-key");
+  expect(keys.get({ provider: "anthropic" })).toBe("entered-key");
   expect(keys.redact("bad key entered-key, from-environment")).toBe("bad key [key removed], [key removed]");
   await keys.set("anthropic", "");
-  expect(keys.get("anthropic")).toBe("from-environment");
+  expect(keys.get({ provider: "anthropic" })).toBe("from-environment");
   expect(saved).toEqual([["anthropic", "entered-key"], ["anthropic", ""]]);
   expect(new KeyRing().persisted).toBe(false);
+});
+
+test("a key goes to the server it was entered for and to no other", async () => {
+  const saved: unknown[] = [];
+  const keys = new KeyRing({
+    env: { OPENAI_API_KEY: "from-environment" }, stored: { "openai-compatible": "old-gemini-key" },
+    persist: async (...args) => { saved.push(args); return true; },
+  });
+  const at = (baseUrl?: string) => ({ provider: "openai-compatible" as const, ...(baseUrl ? { baseUrl } : {}) });
+  const gemini = at("https://generativelanguage.googleapis.com/v1beta/openai");
+  // Without knowing whose it is, the key from an older version is not used at all.
+  await keys.adoptOldKey({ provider: "anthropic" });
+  expect(keys.get(gemini)).toBeUndefined();
+  await keys.adoptOldKey(gemini);
+  expect(keys.get(gemini)).toBe("old-gemini-key");
+  expect(saved).toEqual([["server:https://generativelanguage.googleapis.com", "old-gemini-key"], ["openai-compatible", ""]]);
+  for (const other of [
+    "http://localhost:11434/v1", "http://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com:8443/x",
+    "https://generativelanguage.googleapis.com.evil.test/v1", "https://generativelanguage.googleapis.com@evil.test/v1", "not an address",
+  ]) expect(keys.get(at(other)), other).toBeUndefined();
+  expect(keys.get(at())).toBe("from-environment");
+  expect(keys.get(at("https://API.openai.com/v1/"))).toBe("from-environment");
+  expect(keys.get({ provider: "anthropic" })).toBeUndefined();
+  expect(keys.servers()).toEqual(["https://generativelanguage.googleapis.com", "https://api.openai.com"]);
+  expect(keys.values()).toEqual(expect.arrayContaining(["old-gemini-key", "from-environment"]));
+  await keys.setFor(gemini, "");
+  expect(keys.get(gemini)).toBeUndefined();
+  await expect(keys.setFor(at("nonsense"), "k")).rejects.toMatchObject({ code: "bad-request" });
+  const custom = new KeyRing({ env: { OPENAI_API_KEY: "k-custom", OPENAI_BASE_URL: "https://models.example/v1" } });
+  expect([custom.get(at("https://models.example/v1")), custom.get(at())]).toEqual(["k-custom", undefined]);
+});
+
+test("keeps several models, each once, and always the one in use", async () => {
+  const dir = tempDir({ "settings.json": JSON.stringify({ model: { provider: "anthropic", model: "a" } }) }); // As version 0.2 wrote it.
+  const store = await StateStore.open(dir);
+  const local = { provider: "openai-compatible" as const, model: "b", baseUrl: "http://localhost:1/v1" };
+  await store.setModel(local);
+  await store.setModel({ ...local, contextLimit: 5000 });
+  await store.setModel({ provider: "anthropic", model: "a" });
+  expect(store.savedModels).toEqual([{ provider: "anthropic", model: "a" }, { ...local, contextLimit: 5000 }]);
+  await store.forgetModel({ provider: "anthropic", model: "a" });
+  expect(store.savedModels).toHaveLength(2);
+  await store.forgetModel(local);
+  const again = await StateStore.open(dir);
+  expect([again.model, again.savedModels]).toEqual([{ provider: "anthropic", model: "a" }, [{ provider: "anthropic", model: "a" }]]);
+});
+
+test("a whole drive and the home folder are told apart from a project", () => {
+  expect(tooWide("/", "/home/me", "linux")).toBe("drive");
+  expect(tooWide("/home/me", "/home/me", "linux")).toBe("home");
+  expect(tooWide("/home", "/home/me", "linux")).toBe("home");
+  expect(tooWide("/home/me/app", "/home/me", "linux")).toBeNull();
+  expect(tooWide("/home/me2", "/home/me", "linux")).toBeNull();
+  expect(tooWide("/Volumes/Disk", "/Users/me", "darwin")).toBe("drive");
+  expect(tooWide("/Volumes/Disk/app", "/Users/me", "darwin")).toBeNull();
+  expect(tooWide("D:\\", "C:\\Users\\me", "win32")).toBe("drive");
+  expect(tooWide("\\\\server\\share\\", "C:\\Users\\me", "win32")).toBe("drive");
+  expect(tooWide("c:\\users\\ME", "C:\\Users\\me", "win32")).toBe("home");
+  expect(tooWide("D:\\app", "C:\\Users\\me", "win32")).toBeNull();
 });
 
 test("on Windows, replacing a file that is in use for a moment is tried again", async () => {

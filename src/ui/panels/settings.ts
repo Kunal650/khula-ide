@@ -1,14 +1,19 @@
 /** Model, key, MCP servers, rules, trust and looks. */
 import type { ModelConfig, ProviderId, Settings } from "../../shared/protocol.ts";
+import { sameModel, serverOf } from "../../shared/models.ts";
 import { setTrust } from "../app.ts";
 import { fill, h, uid } from "../lib/dom.ts";
+import { icon } from "../lib/icons.ts";
 import { rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { openDialog } from "../parts/dialog.ts";
+import { toastError } from "../parts/toast.ts";
 import { setTheme, themeChoice } from "../parts/theme.ts";
 import type { ThemeChoice } from "../parts/theme.ts";
 import { store } from "../state.ts";
 import { field, outcome } from "./form.ts";
+import { placeOf } from "./models.ts";
+import { wideText } from "./trust.ts";
 import { closeMcpSection, mcpSection } from "./mcp.ts";
 
 const SUGGESTED = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
@@ -18,7 +23,27 @@ const PRESETS = [
   { name: "Gemini", url: "https://generativelanguage.googleapis.com/v1beta/openai" },
 ];
 
-function modelSection(settings: Settings, providerChanged: (provider: ProviderId) => void): HTMLElement {
+/** What the model form is about now. The key and the check are for the same server. */
+type Server = Pick<ModelConfig, "provider" | "baseUrl">;
+
+/** Asks the server whether the model works, and says so in plain words. */
+function modelCheck(): { element: HTMLElement; run: (model: ModelConfig) => void } {
+  const { element, run } = outcome("Checking with the server\u2026");
+  element.classList.add("model-check");
+  return {
+    element,
+    run: (model) => {
+      let answer = "";
+      void run(async () => {
+        const check = await rpc.call("settings.checkModel", model);
+        answer = check.message;
+        if (check.result === "failed") throw new Error(answer);
+      }, () => answer);
+    },
+  };
+}
+
+function modelSection(settings: Settings, serverChanged: (server: Server) => void, check: (model: ModelConfig) => void): { element: HTMLElement; checkSlot: HTMLElement } {
   const { model } = settings;
   const listId = uid("models");
   const provider = h("select", null,
@@ -29,6 +54,11 @@ function modelSection(settings: Settings, providerChanged: (provider: ProviderId
   const url = h("input", { type: "url", value: model.baseUrl ?? "", placeholder: "http://localhost:11434/v1", autocomplete: "off", spellcheck: "false" });
   const limit = h("input", { type: "number", min: 1000, step: 1000, value: model.contextLimit ?? "", placeholder: "Automatic" });
   const status = outcome();
+  const checkSlot = h("div");
+  const server = (): Server => {
+    const address = provider.value === "openai-compatible" ? url.value.trim() : "";
+    return { provider: provider.value as ProviderId, ...(address ? { baseUrl: address } : {}) };
+  };
   const urlField = field("Server address", url, h("span", { class: "presets" }, "Fill in the address of: ",
     PRESETS.map((preset) => h("button", { type: "button", class: "chip", onclick: () => { url.value = preset.url; forget(); } }, preset.name))));
   const chips = h("p", { class: "presets" }, SUGGESTED.map((value) =>
@@ -45,57 +75,95 @@ function modelSection(settings: Settings, providerChanged: (provider: ProviderId
   name.addEventListener("input", () => drawModels(name.value));
   const listing = outcome("Asking the server\u2026");
   const list = (): void => {
-    const of = provider.value as ProviderId;
-    const baseUrl = of === "openai-compatible" ? url.value.trim() : "";
     void listing.run(async () => {
-      known = await rpc.call("settings.models", { provider: of, ...(baseUrl ? { baseUrl } : {}) });
+      known = await rpc.call("settings.models", server());
       models.hidden = known.length === 0;
       if (!known.length) throw new Error("The server did not name any model.");
       drawModels("");
     }, "Pick one, or type part of a name to shorten the list. Then save.");
   };
-  const forget = (): void => { known = []; models.hidden = true; };
+  const forget = (): void => {
+    known = [];
+    models.hidden = true;
+    serverChanged(server());
+  };
   url.addEventListener("input", forget);
   const sync = (): void => {
-    forget();
     const local = provider.value === "openai-compatible";
     urlField.hidden = !local;
     url.required = local;
     chips.hidden = local;
     if (local) name.removeAttribute("list"); else name.setAttribute("list", listId);
-    providerChanged(provider.value as ProviderId);
+    forget();
   };
   provider.addEventListener("change", sync);
   sync();
-  const save = (): void => {
-    const next: ModelConfig = { provider: provider.value as ProviderId, model: name.value.trim() };
-    if (next.provider === "openai-compatible" && url.value.trim()) next.baseUrl = url.value.trim();
-    if (limit.valueAsNumber > 0) next.contextLimit = limit.valueAsNumber;
-    void status.run(async () => store.set({ settings: await rpc.call("settings.setModel", next) }), "Model saved.");
+  const show = (next: ModelConfig): void => {
+    provider.value = next.provider;
+    name.value = next.model;
+    url.value = next.baseUrl ?? "";
+    limit.value = next.contextLimit ? String(next.contextLimit) : "";
+    sync();
   };
-  return h("form", { class: "settings-section", onsubmit: (event) => { event.preventDefault(); save(); } },
-    h("h3", null, "Model"), field("Provider", provider), field("Model name", name), chips, suggestions,
+
+  const saved = h("div", { class: "saved-models" });
+  const change = async (action: "settings.setModel" | "settings.forgetModel", of: ModelConfig): Promise<void> => {
+    try { store.set({ settings: await rpc.call(action, of) }); } catch (error) { return toastError(error); }
+    drawSaved();
+    if (action === "settings.setModel") { show(of); check(of); }
+    saved.querySelector<HTMLElement>("[aria-current]")?.focus();
+  };
+  const drawSaved = (): void => {
+    const now = store.state.settings;
+    saved.hidden = !now || now.savedModels.length < 2;
+    if (!now || saved.hidden) return;
+    fill(saved, h("h4", null, "Saved models"), h("ul", null, now.savedModels.map((other) => {
+      const current = sameModel(other, now.model);
+      return h("li", null,
+        h("button", { type: "button", class: "saved-use", "aria-current": current ? "true" : null, onclick: () => void change("settings.setModel", other) },
+          h("span", null, label(other.model)), h("small", null, label(placeOf(other))), current ? h("small", { class: "in-use" }, "In use") : null),
+        current ? null : h("button", { type: "button", class: "icon-button", "aria-label": `Remove ${other.model} from the saved models`, title: "Remove", onclick: () => void change("settings.forgetModel", other) }, icon("close", 12)));
+    })));
+  };
+  drawSaved();
+
+  const save = (): void => {
+    const next: ModelConfig = { ...server(), model: name.value.trim() };
+    if (limit.valueAsNumber > 0) next.contextLimit = limit.valueAsNumber;
+    void status.run(async () => store.set({ settings: await rpc.call("settings.setModel", next) }), "Model saved.").then((ok) => {
+      drawSaved();
+      if (ok) check(next);
+    });
+  };
+  const element = h("form", { class: "settings-section", onsubmit: (event) => { event.preventDefault(); save(); } },
+    h("h3", null, "Model"), saved, field("Provider", provider), field("Model name", name), chips, suggestions,
     h("div", { class: "row" }, h("button", { type: "button", class: "button", onclick: list }, "Show the server\u2019s models"), listing.element), models, urlField,
     field("Context limit in tokens", limit, "When a session grows past this, Khula summarises the older part."),
-    h("div", { class: "row" }, h("button", { type: "submit", class: "button button-primary" }, "Save model"), status.element));
+    h("div", { class: "row" }, h("button", { type: "submit", class: "button button-primary" }, "Save model"), status.element), checkSlot);
+  return { element, checkSlot };
 }
 
-function keySection(): { element: HTMLElement; show: (provider: ProviderId) => void } {
-  let provider: ProviderId = "anthropic";
+function keySection(saved: () => void): { element: HTMLElement; show: (server: Server) => void } {
+  let server: Server = { provider: "anthropic" };
   const input = h("input", { type: "password", autocomplete: "off", spellcheck: "false" });
   const state = h("p", { class: "key-state" });
   const remove = h("button", { type: "button", class: "button", onclick: () => void save("", "Key removed.") }, "Remove key");
+  const submit = h("button", { type: "submit", class: "button" }, "Save key");
   const status = outcome();
   const save = async (key: string, done: string): Promise<void> => {
     input.value = "";
-    await status.run(async () => store.set({ settings: await rpc.call("settings.setKey", { provider, key }) }), done);
+    const ok = await status.run(async () => store.set({ settings: await rpc.call("settings.setKey", { ...server, key }) }), done);
     draw();
+    if (ok) saved();
   };
   const draw = (): void => {
     const { settings } = store.state;
-    const has = settings?.hasKey[provider] ?? false;
-    const who = provider === "anthropic" ? "Anthropic" : "this server";
-    fill(state, has ? `A key for ${who} is set.` : provider === "anthropic" ? "No Anthropic key is set." : "No key is set. Most local servers do not need one.", " ",
+    const address = server.provider === "anthropic" || server.baseUrl ? serverOf(server) : null;
+    const has = address !== null && (settings?.keyedServers.includes(address) ?? false);
+    const where = server.provider === "anthropic" ? "Anthropic" : address;
+    submit.disabled = where === null;
+    fill(state, where === null ? "Enter the server address above first."
+      : [has ? "A key for " : server.provider === "anthropic" ? "No key is set for " : "Most local servers need no key. None is set for ", label(where), has ? " is set." : ".", " Khula sends a key only to the server it was entered for."], " ",
       settings?.keysPersisted ? "Keys are kept in your system\u2019s keychain." : "Keys are kept in memory only and are gone when Khula stops.",
       " A saved key can be replaced or removed, but never shown again.");
     remove.hidden = !has;
@@ -106,8 +174,8 @@ function keySection(): { element: HTMLElement; show: (provider: ProviderId) => v
     if (key) void save(key, "Key saved.");
   } },
     h("h3", null, "API key"), state, field("New key", input),
-    h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save key"), remove, status.element));
-  return { element, show: (next) => { provider = next; draw(); } };
+    h("div", { class: "row" }, submit, remove, status.element));
+  return { element, show: (next) => { server = next; draw(); } };
 }
 
 function projectSection(): HTMLElement | null {
@@ -126,7 +194,8 @@ function projectSection(): HTMLElement | null {
   return h("section", { class: "settings-section" },
     h("h3", null, "This folder"), h("p", null, h("code", { class: "path" }, label(project.root))),
     h("div", { class: "check" }, trust, h("label", { for: trust.id }, "Trusted"),
-      h("p", { class: "hint-text" }, "Off means restricted mode: no commands, terminal, Git, MCP servers or auto-edit.")),
+      h("p", { class: "hint-text" }, "Off means restricted mode: no commands, terminal, Git, MCP servers or auto-edit."),
+      project.tooWide ? h("p", { class: "hint-text" }, wideText(project), " A folder with a single project is safer.") : null),
     h("form", { onsubmit: (event) => {
       event.preventDefault();
       void rules.run(async () => {
@@ -149,7 +218,12 @@ function looksSection(): HTMLElement {
 export function openSettings(): void {
   const { settings } = store.state;
   if (!settings || document.querySelector(".settings")) return;
-  const key = keySection();
-  const model = modelSection(settings, key.show);
-  openDialog({ title: "Settings", class: "settings", body: [model, key.element, mcpSection(), projectSection(), looksSection()], onClose: closeMcpSection });
+  const check = modelCheck();
+  const key = keySection(() => {
+    const { model } = store.state.settings ?? settings;
+    check.run(model);
+  });
+  const model = modelSection(settings, key.show, check.run);
+  model.checkSlot.append(check.element);
+  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), projectSection(), looksSection()], onClose: closeMcpSection });
 }

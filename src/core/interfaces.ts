@@ -1,6 +1,6 @@
 /** Seams between the parts of the core. The agent sees only these. */
 import type {
-  EventName, Events, FileContent, FileEntry, ModelConfig, ProjectInfo, ProviderId, SearchMatch,
+  EventName, Events, FileContent, FileEntry, ModelConfig, ProjectInfo, SearchMatch,
 } from "../shared/protocol.ts";
 
 export type Emit = <E extends EventName>(event: E, data: Events[E]) => void;
@@ -19,14 +19,20 @@ export interface Workspace {
   exists(path: string): Promise<boolean>;
   /** Normalises to the project-relative form with "/", or throws. */
   resolve(path: string): Promise<{ relative: string; absolute: string }>;
-  searchText(q: { query: string; regex?: boolean; caseSensitive?: boolean; limit?: number }):
-    Promise<{ matches: SearchMatch[]; truncated: boolean }>;
+  searchText(q: {
+    query: string; regex?: boolean; caseSensitive?: boolean; limit?: number;
+    /** Leave out files that usually hold passwords or keys. */
+    skipSecrets?: boolean;
+  }): Promise<{ matches: SearchMatch[]; truncated: boolean; skipped?: number }>;
   /** Fuzzy match on path. An empty query returns the first files. */
   searchFiles(query: string, limit?: number): Promise<string[]>;
 }
 
 export interface Secrets {
-  get(provider: ProviderId): string | undefined;
+  /** The key for the server of this model, and for no other. */
+  get(model: Pick<ModelConfig, "provider" | "baseUrl">): string | undefined;
+  /** All of them, to take them out of text. */
+  values(): string[];
 }
 
 /** Implemented in src/core/agent/index.ts as `createAgentService(deps)`. */

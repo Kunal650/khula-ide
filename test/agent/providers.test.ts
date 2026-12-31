@@ -1,3 +1,4 @@
+import { checkModel } from "../../src/core/providers/check.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { readFile, readdir } from "node:fs/promises";
@@ -234,6 +235,46 @@ describe("the list of models", () => {
     expect(error).toMatchObject({ kind: "bad-key" });
     expect((error as Error).message).not.toContain("secret-key");
     await expect(listModels({ provider: "anthropic", model: "" }, undefined)).rejects.toMatchObject({ kind: "missing-key" });
+  });
+});
+
+describe("the check in Settings", () => {
+  const list = (...ids: string[]): Handler => (_, res) =>
+    res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ object: "list", data: ids.map((id) => ({ id })) }));
+  const check = async (handler: Handler, options: { model?: string; key?: string | undefined; path?: string } = {}) => {
+    const { url, seen } = await server(handler);
+    const key = "key" in options ? options.key : "secret-key";
+    const answer = await checkModel({ provider: "openai-compatible", model: options.model ?? "good", baseUrl: `${url}${options.path ?? "/v1"}` }, key);
+    expect(answer.message).not.toContain("secret-key");
+    expect(seen.map((request) => request.url)).toEqual([`${options.path ?? "/v1"}/models`]); // Nothing that costs money.
+    return answer;
+  };
+
+  test("a model that is there", async () => {
+    expect((await check(list("other", "good"))).result).toBe("ok");
+    expect((await check(list("models/good"))).result).toBe("ok");
+    expect((await check(list("good:latest"))).result).toBe("ok");
+    expect((await check(list("good-20261010"))).result).toBe("ok");
+  });
+
+  test("a wrong name comes with the nearest ones", async () => {
+    expect(await check(list("fast-lite", "fast-pro", "x"), { model: "fast-light" })).toEqual({
+      result: "failed", message: "The server answers, but it has no model named \"fast-light\". It has: fast-pro, fast-lite.",
+    });
+  });
+
+  test("a missing key and a wrong one are told apart, also the way Gemini says it", async () => {
+    expect((await check(fail(401, { error: { message: "no" } }), { key: undefined })).message).toContain("asks for an API key");
+    expect((await check(fail(401, { error: { message: "no secret-key" } }))).message).toContain("does not accept the saved API key");
+    expect((await check(fail(400, [{ error: { message: "API key not valid. Please pass a valid API key." } }]))).message).toContain("does not accept the saved API key");
+  });
+
+  test("a wrong address", async () => {
+    expect(await check(fail(404, "not found"), { path: "" })).toMatchObject({ result: "failed", message: expect.stringContaining("ends in /v1") });
+    expect(await check(fail(404, "not found"))).toMatchObject({ result: "unknown" });
+    expect(await check((_, res) => res.writeHead(200, { "content-type": "text/html" }).end("<h1>Router</h1>"))).not.toMatchObject({ result: "ok" });
+    expect(await checkModel({ provider: "openai-compatible", model: "m", baseUrl: "http://127.0.0.1:9/v1" }, undefined))
+      .toMatchObject({ result: "failed", message: expect.stringContaining("Could not reach") });
   });
 });
 

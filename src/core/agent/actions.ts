@@ -1,5 +1,6 @@
 /** What needs permission: editing a file, running a command and using a tool of an MCP server. */
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { AgentDeps, McpTool, Workspace } from "../interfaces.ts";
 import {
   CoreError,
@@ -8,7 +9,8 @@ import {
 import { DEFAULT_TIMEOUT_S, runCommand } from "./command.ts";
 import { applyHunks, diffHunks, hunkText, replaceOnce, resolveForWrite } from "./edits.ts";
 import { canSaveAsRule, deniedBy, isAllowed, isMcpAllowed, mcpDeniedBy, mcpRule } from "./rules.ts";
-import type { ToolInput } from "./tools.ts";
+import { holdsPrivateKey, isSecretFile } from "../workspace/secret-files.ts";
+import { numbered, type ToolInput } from "./tools.ts";
 
 export interface Outcome {
   status: "done" | "error" | "denied";
@@ -27,6 +29,8 @@ export interface ActionHost {
   mode(): AgentMode;
   switchMode(mode: AgentMode): Promise<void>;
   ask(question: Question): Promise<PermissionReply>;
+  /** Where the conversation is sent, for people. */
+  modelServer(): string;
   /** Records a decision that was made without asking. */
   decided(decision: "allow" | "deny", by: string, what: string): Promise<void>;
   notice(level: "info" | "error", text: string): Promise<void>;
@@ -86,6 +90,36 @@ async function permit(host: ActionHost, action: {
   if (refusedNow) return refusedNow;
   if (reply.decision === "allow-always") await action.saveRule();
   return null;
+}
+
+/** Reads a file for the model. One that usually holds secrets needs a yes each time, whatever the mode. */
+export async function readForModel(
+  host: ActionHost, tool: Extract<ToolInput, { name: "read_file" }>,
+): Promise<Outcome & { files: string[] }> {
+  const workspace = host.workspace();
+  const target = await workspace.resolve(tool.input.path);
+  const file = target.relative;
+  /** Both names count: a link can give a key file a harmless name, and the other way round. */
+  const named = (at: { absolute: string }): boolean =>
+    isSecretFile(path.join(workspace.root, file)) || isSecretFile(at.absolute);
+  const byName = named(target);
+  let content = byName ? null : (await workspace.read(file)).content;
+  // Looked at again after reading: the file may have become a link meanwhile.
+  const secret = byName || named(await workspace.resolve(file)) || holdsPrivateKey(content ?? "");
+  if (secret) {
+    if (!(await workspace.exists(file))) throw new CoreError("not-found", `${file} does not exist.`);
+    const reply = await host.ask({ kind: "read", path: file, reason: byName ? "name" : "private-key", server: host.modelServer() });
+    if (host.signal.aborted) return { ...denied(STOPPED), files: [] };
+    if (reply.decision === "deny") {
+      const feedback = reply.feedback?.trim();
+      return { ...denied(`The person did not allow you to read ${file}, which may hold passwords or keys.${feedback ? ` They said: ${feedback}` : ""} Do not try to get its content another way.`), files: [] };
+    }
+    if ((await workspace.resolve(file)).absolute !== target.absolute) {
+      throw new CoreError("conflict", `${file} now leads to another file, so it was not read.`);
+    }
+    content = (await workspace.read(file)).content;
+  }
+  return { status: "done", output: numbered(content ?? "", tool.input.start_line, tool.input.end_line), files: [file] };
 }
 
 interface OldFile {
@@ -170,7 +204,10 @@ export async function editFile(
     const kept = hunks.length - rejected.length;
     return {
       status: "done",
-      output: `Only part of the edit was applied to ${file}: the person accepted ${kept} of ${hunks.length} changes. These were rejected and are NOT in the file:\n${rejected.map(hunkText).join("\n")}\nThe file differs from what you proposed. Read it again before you edit it further.`,
+      // The hunks quote the file, and the model may not have been allowed to read it.
+      output: isSecretFile(target.absolute) || isSecretFile(file)
+        ? `Only part of the edit was applied to ${file}: the person accepted ${kept} of ${hunks.length} changes.`
+        : `Only part of the edit was applied to ${file}: the person accepted ${kept} of ${hunks.length} changes. These were rejected and are NOT in the file:\n${rejected.map(hunkText).join("\n")}\nThe file differs from what you proposed. Read it again before you edit it further.`,
     };
   }
   return { status: "done", output: old ? `Changed ${file}.` : `Created ${file}.` };

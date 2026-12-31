@@ -3,6 +3,7 @@ import { symlinkSync } from "node:fs";
 import { expect, onTestFinished, test } from "vitest";
 import { ProjectFiles } from "../../src/core/workspace/files.ts";
 import { fuzzyRank } from "../../src/core/workspace/fuzzy.ts";
+import { isSecretFile } from "../../src/core/workspace/secret-files.ts";
 import { put, tempDir } from "./helpers.ts";
 
 function open(files: Record<string, string>) {
@@ -85,4 +86,26 @@ test("ranks names over folders and starts over middles", () => {
   expect(fuzzyRank("srcapp", paths, 10)[0]).toBe("src/app.ts");
   expect(fuzzyRank("LIB/OTH", paths, 10)).toEqual(["app/lib/other.ts"]);
   expect(fuzzyRank("zzz", paths, 10)).toEqual([]);
+});
+
+test("knows the files that usually hold secrets, however the name is written", () => {
+  const secret = [
+    ".env", "a/.ENV", ".env.local", ".env-prod", "prod.env", ".env.", ".env ", ".env::$DATA", "\uff0eenv", ".e\u200bnv", "a\\.env",
+    "id_rsa", "deploy.pem", "SERVER.KEY", "cert.p12", ".npmrc", ".netrc", "credentials", "credentials.json", "db-secrets.yaml",
+    "client_secret_123.json", "service-account.json", "terraform.tfstate", "prod.tfvars", ".aws/config", "/home/me/.ssh/config",
+    ".git/config", ".docker/config.json",
+  ];
+  const open = [
+    ".env.example", ".env.sample", "example.env", "src/env.ts", "id_rsa.pub", ".ssh/id_rsa.pub", "src/secrets.ts", "keyboard.ts",
+    "docs/credentials.md", ".docker/nginx.conf", "config", "package.json", "monkey", "src/environment.ts",
+  ];
+  expect(secret.filter((name) => !isSecretFile(name))).toEqual([]);
+  expect(open.filter(isSecretFile)).toEqual([]);
+});
+
+test("can leave out files that hold secrets, before the limit counts", async () => {
+  const { ws } = open({ ".env": "needle\n".repeat(20), "sub/.env.local": "needle", "z.ts": "needle" });
+  const found = await ws.searchText({ query: "needle", limit: 5, skipSecrets: true });
+  expect(found).toMatchObject({ truncated: false, skipped: 2, matches: [{ path: "z.ts" }] });
+  expect((await ws.searchText({ query: "needle", limit: 5 })).matches[0]?.path).toBe(".env"); // The person's own search.
 });

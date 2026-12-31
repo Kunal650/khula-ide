@@ -1,10 +1,13 @@
 /** Where the person writes to the agent, and picks how much it may do. */
 import type { AgentMode } from "../../shared/protocol.ts";
+import { serverOf } from "../../shared/models.ts";
 import { fill, h, rovingKeys } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
+import { label } from "../lib/visible.ts";
 import { send, setMode, stop } from "../session.ts";
 import { currentMode, store } from "../state.ts";
 import { currentReference } from "./editor.ts";
+import { chooseModel } from "./models.ts";
 import { openSettings } from "./settings.ts";
 
 export const MODES: { id: AgentMode; name: string; meaning: string }[] = [
@@ -24,8 +27,8 @@ function grow(): void {
 
 async function submit(): Promise<void> {
   const text = input.value.trim();
-  const { session, project } = store.state;
-  if (!text || !project || session?.running || input.readOnly) return;
+  const { project } = store.state;
+  if (!text || !project || input.readOnly) return;
   input.readOnly = true;
   const sent = await send(text);
   input.readOnly = false;
@@ -92,19 +95,25 @@ export function composer(): HTMLElement {
     meaning.textContent = MODES.find((option) => option.id === currentMode())?.meaning ?? "";
   });
   store.watch((s) => [s.session?.running ?? false], (running) => {
-    sendButton.hidden = running;
     stopButton.hidden = !running;
-    input.placeholder = running ? "Write your next message" : "Ask for a change or a fix";
+    input.placeholder = running ? "Add something while the agent works" : "Ask for a change or a fix";
     grow();
   });
   const setup = h("p", { class: "setup-note" });
   store.watch((s) => [s.settings], (settings) => {
-    const missing = settings && settings.model.provider === "anthropic" && !settings.hasKey.anthropic;
+    const missing = settings && settings.model.provider === "anthropic" && !settings.keyedServers.includes(serverOf(settings.model) ?? "");
     setup.hidden = !missing;
     if (missing) fill(setup, "No API key yet. ", h("button", { type: "button", class: "link", onclick: openSettings }, "Connect a model"), " to start.");
   });
+  const modelButton = h("button", { type: "button", class: "model-button", "aria-haspopup": "menu", onclick: () => chooseModel(modelButton) });
+  store.watch((s) => [s.settings], (settings) => {
+    modelButton.hidden = !settings;
+    if (!settings) return;
+    modelButton.title = "Switch to another model";
+    fill(modelButton, h("span", null, label(settings.model.model)), icon("down", 12));
+  });
   return h("form", { class: "composer", onsubmit: (event) => { event.preventDefault(); void submit(); } },
-    h("div", { class: "mode-row" }, modes, meaning), setup,
-    h("div", { class: "composer-box" }, input, sendButton, stopButton),
+    h("div", { class: "mode-row" }, modes, modelButton, meaning), setup,
+    h("div", { class: "composer-box" }, input, stopButton, sendButton),
     h("p", { id: "composer-hint", class: "composer-hint" }, h("kbd", null, "Enter"), " to send, ", h("kbd", null, "Shift+Enter"), " for a new line"));
 }

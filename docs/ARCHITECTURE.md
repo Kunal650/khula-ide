@@ -20,11 +20,12 @@ other clients, such as a command line, can use the same agent later.
 
 1. Your message goes to the model with the conversation, the tools and, in a trusted
    project, your `AGENTS.md`.
-2. The model answers and may ask for tools. Reading and searching run at once.
+2. The model answers and may ask for tools. Reading and searching run at once,
+   except that a file that usually holds passwords or keys (`workspace/secret-files.ts`) needs a yes.
 3. An edit, command or MCP tool passes the checks in `agent/actions.ts`: deny rules, trust, mode,
    allow rules, and then you.
-4. Before the first change to a file, its original is saved for undo.
-5. The result goes back to the model, until it has nothing left to do.
+4. Before a request first changes a file, the file is saved, so that this request can be undone alone.
+5. The result goes back to the model, with any message you sent meanwhile, until it has nothing left to do.
 
 The session is saved after every message. When it nears the context limit, the
 model summarises it and continues from the summary; the full transcript stays.

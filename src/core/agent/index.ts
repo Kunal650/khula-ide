@@ -78,7 +78,7 @@ export function createAgentService(deps: AgentDeps, opts: AgentServiceOptions = 
       (await get(id)).reply(requestId, reply);
       return null;
     },
-    "session.undo": async ({ id }) => ({ restored: await (await get(id)).undo() }),
+    "session.undo": async ({ id, scope }) => ({ restored: await (await get(id)).undo(scope) }),
     "session.activity": async ({ id }) => (await get(id)).log.read(),
     shutdown: async () => {
       const sessions = await Promise.allSettled(open.values());

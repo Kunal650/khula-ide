@@ -59,7 +59,7 @@ export function stubAgent(): { create: (deps: AgentDeps) => AgentService; deps: 
       const service = {
         shutdown: async () => { shutdowns++; },
         "session.list": async () => [],
-        "session.stop": async () => { throw new Error(`Provider said no to ${deps.secrets.get("anthropic")}`); },
+        "session.stop": async () => { throw new Error(`Provider said no to ${deps.secrets.get({ provider: "anthropic" })}`); },
       };
       return service as unknown as AgentService;
     },
