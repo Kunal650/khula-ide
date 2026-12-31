@@ -15,8 +15,8 @@ import type { ErrorCode, EventName, Events, Method, Methods, ResponseFrame } fro
 
 /** A real folder that is removed after the test. Keys are relative paths. */
 export function tempDir(files: Record<string, string> = {}): string {
-  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "khula-test-")));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = realpathSync.native(mkdtempSync(path.join(tmpdir(), "khula-test-")));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   for (const [name, content] of Object.entries(files)) put(dir, name, content);
   return dir;
 }
