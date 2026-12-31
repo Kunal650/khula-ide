@@ -12,13 +12,13 @@ export function field(text: string, control: HTMLElement, hint?: Child): HTMLEle
 }
 
 /** A line under a form that says how saving went. */
-export function outcome(): { element: HTMLElement; run: (action: () => Promise<unknown>, done: string) => Promise<boolean> } {
+export function outcome(busy = "Saving\u2026"): { element: HTMLElement; run: (action: () => Promise<unknown>, done: string) => Promise<boolean> } {
   const element = h("p", { class: "outcome" });
   return {
     element,
     run: async (action, done) => {
       element.className = "outcome";
-      element.textContent = "Saving\u2026";
+      element.textContent = busy;
       try {
         await action();
         element.textContent = done;

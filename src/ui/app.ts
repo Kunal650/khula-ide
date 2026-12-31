@@ -2,6 +2,7 @@
 import type { GitStatus, ProjectInfo } from "../shared/protocol.ts";
 import { debounce } from "./lib/dom.ts";
 import { errorCode, errorText, rpc } from "./lib/rpc.ts";
+import { fetchRemembered } from "./lib/storage.ts";
 import { toast, toastError } from "./parts/toast.ts";
 import { clearSession, listenToSession, restoreSession, trustChange } from "./session.ts";
 import { filesChanged, projectSwitched, reconnected, store } from "./state.ts";
@@ -50,6 +51,7 @@ export const setGit = (git: GitStatus): void => store.set({ git, gitError: null 
 async function onReady(): Promise<void> {
   try {
     const before = store.state.project;
+    await fetchRemembered();
     let [project, settings] = await Promise.all([rpc.call("project.get", {}), rpc.call("settings.get", {})]);
     store.set({ settings });
     // A restarted core has no project: put back the one this window was showing.

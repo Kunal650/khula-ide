@@ -22,6 +22,15 @@ import { parseTool, runReadTool, type ToolInput, toolSpecs, toolTitle } from "./
 
 const DEFAULT_CONTEXT_LIMIT = 150_000;
 const MAX_RETRIES = 2;
+/** A reply that takes longer than this is worth a word about other models. */
+const SLOW_SECONDS = 60;
+
+/** "3.2 s" or "3 min 16 s" */
+export function duration(seconds: number): string {
+  if (seconds < 59.95) return `${seconds.toFixed(1)} s`;
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)} min ${whole % 60} s`;
+}
 const MAX_PAUSES = 5;
 /** Turns in a row whose tool calls were all unusable. */
 const MAX_BAD_TURNS = 4;
@@ -378,6 +387,7 @@ export class AgentSession {
   }
 
   #lastRawKey = "";
+  #toldSlow = false;
 
   async #request(
     history: Message[], tools: ToolSpec[], purpose: "turn" | "summary", signal: AbortSignal, onText: (delta: string) => void,
@@ -409,7 +419,14 @@ export class AgentSession {
       this.#notice("info", text);
       void this.#record("error", text, { retrying: true });
     };
+    const started = performance.now();
     const response = await abortable(provider.stream({ system, messages, tools, signal, onText, onRetry }), signal);
+
+    const seconds = (performance.now() - started) / 1000;
+    if (seconds >= SLOW_SECONDS && !this.#toldSlow) {
+      this.#toldSlow = true;
+      this.#notice("info", `${config.model} took ${duration(seconds)} for one reply. If that is usual, another model may be faster: see Settings.`);
+    }
 
     this.#lastRawKey = rawKey;
     const { usage } = response;
@@ -426,8 +443,8 @@ export class AgentSession {
     data.lastInputTokens = usage
       ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens
       : Math.ceil((system.length + JSON.stringify(messages).length) / 4);
-    await this.#record("model-response", `${config.model} answered (${response.stopReason})`, {
-      usage, costUsd: response.costUsd, stopReason: response.stopReason, toolCalls: response.toolCalls.map((c) => c.name),
+    await this.#record("model-response", `${config.model} answered in ${duration(seconds)} (${response.stopReason})`, {
+      usage, seconds: Math.round(seconds * 10) / 10, costUsd: response.costUsd, stopReason: response.stopReason, toolCalls: response.toolCalls.map((c) => c.name),
       ...(response.servedBy ? { servedBy: response.servedBy } : {}),
     });
     if (response.stopReason === "overflow") {

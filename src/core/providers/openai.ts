@@ -3,12 +3,13 @@ import OpenAI from "openai";
 import { fromStatus, isOverflowText, publicUrl, redact } from "./errors.ts";
 import { MAX_SDK_RETRIES, reportingFetch } from "./retries.ts";
 import {
-  ProviderError,
-  type Message, type ModelProvider, type ModelRequest, type ModelResponse, type StopReason, type ToolCall,
+  LIST_TIMEOUT_MS, MAX_LISTED, ProviderError,
+  type ListingProvider, type Message, type ModelProvider, type ModelRequest, type ModelResponse, type StopReason, type ToolCall,
 } from "./types.ts";
 
 type ChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam;
 
+const NEVER = new AbortController().signal;
 const DEFAULT_URL = "https://api.openai.com/v1";
 /** A local model may think for a long time before its first token. */
 const TIMEOUT_MS = 30 * 60_000;
@@ -18,7 +19,7 @@ export function createOpenAiProvider(opts: {
   model: string;
   key: string | undefined;
   baseUrl?: string;
-}): ModelProvider {
+}): ListingProvider {
   const { model, key } = opts;
   const baseURL = opts.baseUrl?.trim() || DEFAULT_URL;
   if (!key && baseURL === DEFAULT_URL) {
@@ -54,6 +55,18 @@ export function createOpenAiProvider(opts: {
       } catch (error) {
         throw toProviderError(error, key, endpoint, request.signal, progress.started);
       }
+    },
+    async models() {
+      const ids: string[] = [];
+      try {
+        for await (const { id } of client.models.list({ timeout: LIST_TIMEOUT_MS, maxRetries: 0 })) {
+          if (typeof id === "string") ids.push(id.replace(/^models\//, ""));
+          if (ids.length >= MAX_LISTED) break;
+        }
+      } catch (error) {
+        throw toProviderError(error, key, endpoint, NEVER, false);
+      }
+      return ids;
     },
   };
 }

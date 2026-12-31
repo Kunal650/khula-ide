@@ -1,5 +1,5 @@
 /** Dark or light: follows the system unless the person picks one. */
-import { load, save } from "../lib/storage.ts";
+import { load, remembered, save } from "../lib/storage.ts";
 import { Emitter } from "../lib/store.ts";
 
 export type ThemeChoice = "system" | "dark" | "light";
@@ -28,4 +28,8 @@ export const color = (name: string): string =>
   getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
 
 systemDark.addEventListener("change", apply);
+remembered.on(() => {
+  choice = load<ThemeChoice>("theme", "system");
+  apply();
+});
 apply();

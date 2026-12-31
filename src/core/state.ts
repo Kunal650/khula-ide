@@ -27,6 +27,8 @@ const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rul
 const serversSchema = z.array(mcpServerSchema);
 const recentSchema = z.array(z.string());
 const MAX_RECENT = 8;
+const windowSchema = z.record(z.string(), z.unknown());
+const MAX_WINDOW_KEYS = 200;
 
 /**
  * What Khula remembers, in the user's data folder and never in a project: a
@@ -107,6 +109,20 @@ export class StateStore {
   #changeRecent(change: (folders: string[]) => string[]): Promise<void> {
     return this.#inTurn(async () => {
       await this.#save("recent.json", change(await this.#load("recent.json", recentSchema) ?? []));
+    });
+  }
+
+  /** What the window wants to find again. It is never used to decide what is allowed. */
+  windowMemory(): Promise<Record<string, unknown>> {
+    return this.#inTurn(async () => await this.#load("window.json", windowSchema) ?? {});
+  }
+
+  saveWindowMemory(key: string, value: unknown): Promise<void> {
+    return this.#inTurn(async () => {
+      const all = new Map(Object.entries(await this.#load("window.json", windowSchema) ?? {}));
+      all.delete(key); // So that it moves to the end, where the newest are.
+      if (value !== null && value !== undefined) all.set(key, value);
+      await this.#save("window.json", Object.fromEntries([...all].slice(-MAX_WINDOW_KEYS)));
     });
   }
 

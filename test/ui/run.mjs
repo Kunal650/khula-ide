@@ -522,6 +522,39 @@ await flow("settings", { mock: { ...opened, hasKey: false } }, async (page, mock
   assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes("sk-secret"));
 });
 
+await flow("choose a model from the server's list", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByLabel("Provider").selectOption("openai-compatible");
+  const show = dialog.getByRole("button", { name: "Show the server\u2019s models" });
+  await dialog.getByLabel("Server address").fill("http://unreachable/v1");
+  await show.click();
+  await dialog.getByText("Could not reach the model server.").waitFor();
+  await dialog.getByLabel("Server address").fill("http://localhost:1234/v1");
+  await show.click();
+  const models = dialog.getByRole("group", { name: "Models of this server" });
+  await models.getByRole("button", { name: "slow-pro" }).waitFor();
+  assert.deepEqual(mock.lastCall("settings.models"), { provider: "openai-compatible", baseUrl: "http://localhost:1234/v1" });
+  await dialog.getByLabel("Model name").fill("fast");
+  assert.deepEqual(await models.getByRole("button").allInnerTexts(), ["fast-lite", "fast-pro"]);
+  await shoot(page, "models-dark");
+  await models.getByRole("button", { name: "fast-lite" }).click();
+  await dialog.getByRole("button", { name: "Save model" }).click();
+  await until(() => mock.lastCall("settings.setModel")?.model === "fast-lite", "the picked model is saved");
+});
+
+await flow("looks and layout come back from the core", { mock: { ...opened, memory: { theme: "light", layout: { side: 333, agent: 390, terminal: 240, sideOpen: true, agentOpen: true, terminalOpen: false, view: "search" }, [`tabs:${ROOT}`]: { files: ["src/price.ts"], active: "src/price.ts" } } } }, async (page, mock) => {
+  // A new profile, as after a restart of the desktop app: nothing in localStorage.
+  await page.getByRole("tab", { name: "price.ts" }).waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), "light");
+  assert.equal(await page.locator("#side").evaluate((el) => el.offsetWidth), 333);
+  assert.equal(await button(page, "Search").getAttribute("aria-pressed"), "true");
+  assert.equal(mock.calls.filter((call) => call.method === "window.save" && call.params?.key === "layout").length, 0);
+  await button(page, "Files").click();
+  await until(() => mock.calls.some((call) => call.method === "window.save" && call.params.key === "layout" && call.params.value.view === "files"), "a change is kept");
+});
+
 await flow("MCP servers in settings", { mock: opened }, async (page, mock) => {
   await page.getByRole("treeitem", { name: "src" }).waitFor();
   await page.keyboard.press("Control+,");

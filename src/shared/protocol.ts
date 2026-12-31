@@ -327,8 +327,15 @@ export interface Methods {
   "mcp.remove": [{ name: string }, McpServerState[]];
   "mcp.reconnect": [{ name: string }, McpServerState[]];
 
+  /** What the window remembers between starts, such as its layout. Only for convenience: nothing here grants anything. */
+  "window.load": [Record<string, never>, Record<string, unknown>];
+  /** null forgets the key. */
+  "window.save": [{ key: string; value: unknown }, null];
+
   "settings.get": [Record<string, never>, Settings];
   "settings.setModel": [ModelConfig, Settings];
+  /** Asks the model server, with the stored key, which models it has. */
+  "settings.models": [{ provider: ProviderId; baseUrl?: string }, string[]];
   /** An empty key removes the stored one. */
   "settings.setKey": [{ provider: ProviderId; key: string }, Settings];
 

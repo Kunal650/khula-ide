@@ -4,7 +4,8 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 import { createAnthropicProvider } from "../../src/core/providers/anthropic.ts";
-import { createProvider } from "../../src/core/providers/index.ts";
+import { duration } from "../../src/core/agent/session.ts";
+import { createProvider, listModels } from "../../src/core/providers/index.ts";
 import { createOpenAiProvider } from "../../src/core/providers/openai.ts";
 import { costUsd } from "../../src/core/providers/prices.ts";
 import type { Message, ModelProvider, ModelRequest } from "../../src/core/providers/types.ts";
@@ -18,7 +19,7 @@ async function server(...handlers: Handler[]) {
   const http = createServer(async (req, res) => {
     let text = "";
     for await (const chunk of req) text += chunk;
-    const body = JSON.parse(text);
+    const body = text ? JSON.parse(text) : null;
     seen.push({ body, headers: req.headers, url: req.url ?? "" });
     (handlers.length > 1 ? handlers.shift()! : handlers[0]!)(body, res, req);
   });
@@ -209,6 +210,35 @@ describe("Anthropic", () => {
     expect(await result).toBe("ProviderError:aborted");
     await until(() => closed);
   });
+});
+
+describe("the list of models", () => {
+  const json = (body: unknown): Handler => (_, res) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(body));
+
+  test("Gemini's names lose their prefix, and models that cannot chat are left out", async () => {
+    const { url, seen } = await server(json({ object: "list", data: ["models/gemini-b", "models/gemini-embedding-2", "models/gemini-a", "models/gemini-a", "models/veo-4", "models/gemini-3.8-flash-tts"].map((id) => ({ id })) }));
+    expect(await listModels({ provider: "openai-compatible", model: "", baseUrl: `${url}/v1` }, "k")).toEqual(["gemini-a", "gemini-b"]);
+    expect(seen[0]).toMatchObject({ url: "/v1/models", headers: { authorization: "Bearer k" } });
+  });
+
+  test("Anthropic's pages are joined", async () => {
+    const { url } = await server(
+      json({ data: [{ id: "claude-b" }], has_more: true, first_id: "claude-b", last_id: "claude-b" }),
+      json({ data: [{ id: "claude-a" }], has_more: false, first_id: "claude-a", last_id: "claude-a" }));
+    expect(await createAnthropicProvider({ model: "", key: "k", baseUrl: url }).models()).toEqual(["claude-b", "claude-a"]);
+  });
+
+  test("errors are for people and never show the key", async () => {
+    const { url } = await server(fail(401, { error: { message: "bad key secret-key" } }));
+    const error = await listModels({ provider: "openai-compatible", model: "", baseUrl: url }, "secret-key").catch((e: Error) => e);
+    expect(error).toMatchObject({ kind: "bad-key" });
+    expect((error as Error).message).not.toContain("secret-key");
+    await expect(listModels({ provider: "anthropic", model: "" }, undefined)).rejects.toMatchObject({ kind: "missing-key" });
+  });
+});
+
+test("durations", () => {
+  expect([0.04, 3.21, 59.99, 196.4].map(duration)).toEqual(["0.0 s", "3.2 s", "1 min 0 s", "3 min 16 s"]);
 });
 
 test("prices", () => {

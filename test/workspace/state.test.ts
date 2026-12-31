@@ -44,6 +44,20 @@ test("recent folders outlive a restart, the newest first", async () => {
   expect((await store.recentFolders()).slice(0, 2)).toEqual(["/p5", "/p8"]);
 });
 
+test("the window's memory outlives a restart and stays small", async () => {
+  const dir = tempDir();
+  const store = await StateStore.open(dir);
+  await store.saveWindowMemory("theme", "light");
+  for (let i = 0; i < 205; i++) await store.saveWindowMemory(`tabs:/p${i}`, { files: [] });
+  await store.saveWindowMemory("theme", "dark");
+  await store.saveWindowMemory("tabs:/p204", null);
+  const memory = await (await StateStore.open(dir)).windowMemory();
+  expect(memory.theme).toBe("dark");
+  expect(memory).not.toHaveProperty("tabs:/p204");
+  expect(memory).not.toHaveProperty("tabs:/p0");
+  expect(Object.keys(memory).length).toBe(199);
+});
+
 test("a damaged file is kept aside and grants nothing", async () => {
   const dir = tempDir({ "projects.json": `{"/p":{"trusted":"yes"}}`, "settings.json": "{" });
   const store = await StateStore.open(dir);

@@ -77,6 +77,15 @@ export interface ModelProvider {
   stream(request: ModelRequest): Promise<ModelResponse>;
 }
 
+export interface ListingProvider extends ModelProvider {
+  /** Ids of the models the server says it has. */
+  models(): Promise<string[]>;
+}
+
+/** Enough for any vendor; a server that never stops listing is cut off here. */
+export const MAX_LISTED = 1000;
+export const LIST_TIMEOUT_MS = 20_000;
+
 export type ProviderFactory = (config: ModelConfig, key: string | undefined) => ModelProvider;
 
 export type ProviderErrorKind =

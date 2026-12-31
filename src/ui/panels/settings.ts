@@ -30,10 +30,34 @@ function modelSection(settings: Settings, providerChanged: (provider: ProviderId
   const limit = h("input", { type: "number", min: 1000, step: 1000, value: model.contextLimit ?? "", placeholder: "Automatic" });
   const status = outcome();
   const urlField = field("Server address", url, h("span", { class: "presets" }, "Fill in the address of: ",
-    PRESETS.map((preset) => h("button", { type: "button", class: "chip", onclick: () => { url.value = preset.url; } }, preset.name))));
+    PRESETS.map((preset) => h("button", { type: "button", class: "chip", onclick: () => { url.value = preset.url; forget(); } }, preset.name))));
   const chips = h("p", { class: "presets" }, SUGGESTED.map((value) =>
     h("button", { type: "button", class: "chip", onclick: () => { name.value = value; } }, value)));
+  const models = h("div", { class: "model-list", role: "group", "aria-label": "Models of this server", hidden: true });
+  let known: string[] = [];
+  const drawModels = (typed: string): void => {
+    const query = typed.trim().toLowerCase();
+    const shown = known.filter((id) => id.toLowerCase().includes(query));
+    fill(models, shown.length
+      ? shown.map((id) => h("button", { type: "button", class: "chip", onclick: () => { name.value = id; } }, label(id)))
+      : "No model of this server has that in its name.");
+  };
+  name.addEventListener("input", () => drawModels(name.value));
+  const listing = outcome("Asking the server\u2026");
+  const list = (): void => {
+    const of = provider.value as ProviderId;
+    const baseUrl = of === "openai-compatible" ? url.value.trim() : "";
+    void listing.run(async () => {
+      known = await rpc.call("settings.models", { provider: of, ...(baseUrl ? { baseUrl } : {}) });
+      models.hidden = known.length === 0;
+      if (!known.length) throw new Error("The server did not name any model.");
+      drawModels("");
+    }, "Pick one, or type part of a name to shorten the list. Then save.");
+  };
+  const forget = (): void => { known = []; models.hidden = true; };
+  url.addEventListener("input", forget);
   const sync = (): void => {
+    forget();
     const local = provider.value === "openai-compatible";
     urlField.hidden = !local;
     url.required = local;
@@ -50,7 +74,8 @@ function modelSection(settings: Settings, providerChanged: (provider: ProviderId
     void status.run(async () => store.set({ settings: await rpc.call("settings.setModel", next) }), "Model saved.");
   };
   return h("form", { class: "settings-section", onsubmit: (event) => { event.preventDefault(); save(); } },
-    h("h3", null, "Model"), field("Provider", provider), field("Model name", name), chips, suggestions, urlField,
+    h("h3", null, "Model"), field("Provider", provider), field("Model name", name), chips, suggestions,
+    h("div", { class: "row" }, h("button", { type: "button", class: "button", onclick: list }, "Show the server\u2019s models"), listing.element), models, urlField,
     field("Context limit in tokens", limit, "When a session grows past this, Khula summarises the older part."),
     h("div", { class: "row" }, h("button", { type: "submit", class: "button button-primary" }, "Save model"), status.element));
 }

@@ -5,6 +5,8 @@ import type { AgentDeps, AgentService } from "./interfaces.ts";
 import { LanguageService } from "./lsp/index.ts";
 import { McpService } from "./mcp/index.ts";
 import { Project } from "./project.ts";
+import { listModels } from "./providers/index.ts";
+import { ProviderError } from "./providers/types.ts";
 import { paramSchemas } from "./schemas.ts";
 import type { KeyRing } from "./secrets.ts";
 import type { StateStore } from "./state.ts";
@@ -251,10 +253,23 @@ export class Core {
     "mcp.remove": ({ name }) => this.#mcp.remove(name),
     "mcp.reconnect": ({ name }) => this.#mcp.reconnect(name),
 
+    "window.load": () => this.#options.state.windowMemory(),
+    "window.save": async ({ key, value }) => {
+      await this.#options.state.saveWindowMemory(key, value);
+      return null;
+    },
+
     "settings.get": () => this.#settings(),
     "settings.setModel": async (model) => {
       await this.#options.state.setModel(model);
       return this.#settings();
+    },
+    "settings.models": async ({ provider, baseUrl }) => {
+      try {
+        return await listModels({ provider, model: "", ...(baseUrl ? { baseUrl } : {}) }, this.#options.keys.get(provider));
+      } catch (error) {
+        throw error instanceof ProviderError ? new CoreError("failed", error.message) : error;
+      }
     },
     "settings.setKey": async ({ provider, key }) => {
       await this.#options.keys.set(provider, key);

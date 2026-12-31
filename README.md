@@ -57,6 +57,9 @@ Then open **Settings** and pick a model:
 | LM Studio | Base URL `http://localhost:1234/v1` and the model name |
 | Other OpenAI-compatible | Its base URL, model name and key |
 
+**Show the server's models** lists what your server has, so you need not type a
+name. A lighter model is often many times faster.
+
 The desktop app keeps keys encrypted with your operating system's keychain. The
 browser version keeps them in memory only; you can also set `ANTHROPIC_API_KEY`
 or `OPENAI_API_KEY` before you start it.

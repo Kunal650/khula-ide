@@ -2,7 +2,7 @@
 import { fill, h, rovingKeys } from "./lib/dom.ts";
 import { icon } from "./lib/icons.ts";
 import type { IconName } from "./lib/icons.ts";
-import { load, save } from "./lib/storage.ts";
+import { load, remembered, save } from "./lib/storage.ts";
 import { splitter } from "./parts/splitter.ts";
 import { agentPanel } from "./panels/agent.ts";
 import { editorPanel, focusEditor } from "./panels/editor.ts";
@@ -150,6 +150,12 @@ export function workbench(): HTMLElement {
   apply();
   fit();
   addEventListener("resize", fit);
+  remembered.on(() => {
+    Object.assign(layout, load<Partial<Layout>>("layout", {}));
+    store.set({ sideView: layout.view });
+    apply();
+    fit();
+  });
   const bench = h("div", { class: "workbench" }, rail, side, splits.side, centre, splits.agent, agent);
   const element = h("div", { class: "work", hidden: true }, bench, statusBar());
   store.watch((s) => [Boolean(s.project)], (open) => { element.hidden = !open; });

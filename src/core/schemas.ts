@@ -19,10 +19,11 @@ export const rulesSchema: z.ZodType<PermissionRules> = z.object({
   deny: z.array(pattern).max(1000),
 });
 
+const baseUrl = z.url({ protocol: /^https?$/ }).max(2000).optional();
 export const modelConfigSchema: z.ZodType<ModelConfig> = z.object({
   provider,
   model: z.string().trim().min(1).max(200),
-  baseUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
+  baseUrl,
   contextLimit: z.int().min(1000).max(100_000_000).optional(),
 });
 
@@ -123,8 +124,15 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "lsp.signature": z.object({ path: filePath, position }),
   "lsp.status": none,
 
+  "window.load": none,
+  "window.save": z.object({
+    key: z.string().min(1).max(5000),
+    value: z.unknown().refine((value) => (JSON.stringify(value) ?? "").length <= 100_000, "That is too much to remember."),
+  }),
+
   "settings.get": none,
   "settings.setModel": modelConfigSchema,
+  "settings.models": z.object({ provider, baseUrl }),
   // Visible ASCII only: the key ends up in an HTTP header.
   "settings.setKey": z.object({ provider, key: z.string().trim().max(2000).regex(/^[\x21-\x7e]*$/, "The key contains invalid characters.") }),
 

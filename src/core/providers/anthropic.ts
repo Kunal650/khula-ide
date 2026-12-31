@@ -3,8 +3,8 @@ import { fromStatus, redact } from "./errors.ts";
 import { costUsd } from "./prices.ts";
 import { MAX_SDK_RETRIES, reportingFetch } from "./retries.ts";
 import {
-  ProviderError,
-  type Message, type ModelProvider, type ModelRequest, type ModelResponse, type StopReason, type TokenUsage,
+  LIST_TIMEOUT_MS, MAX_LISTED, ProviderError,
+  type ListingProvider, type Message, type ModelProvider, type ModelRequest, type ModelResponse, type StopReason, type TokenUsage,
 } from "./types.ts";
 
 type Beta = typeof Anthropic.Beta.Messages;
@@ -13,6 +13,7 @@ type ContentParam = Anthropic.Beta.Messages.BetaContentBlockParam;
 type MessageParam = Anthropic.Beta.Messages.BetaMessageParam;
 type StreamParams = Parameters<InstanceType<Beta>["stream"]>[0];
 
+const NEVER = new AbortController().signal;
 const DEFAULT_URL = "https://api.anthropic.com";
 const MAX_TOKENS = 64_000;
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -39,7 +40,7 @@ export function createAnthropicProvider(opts: {
   model: string;
   key: string | undefined;
   baseUrl?: string;
-}): ModelProvider {
+}): ListingProvider {
   const { model, key } = opts;
   if (!key) {
     throw new ProviderError("missing-key", "No Anthropic API key is set. Add one in Settings to use this model.");
@@ -60,6 +61,18 @@ export function createAnthropicProvider(opts: {
       } catch (error) {
         throw toProviderError(error, key, request.signal, progress.started);
       }
+    },
+    async models() {
+      const ids: string[] = [];
+      try {
+        for await (const { id } of client.models.list({ limit: 100 }, { timeout: LIST_TIMEOUT_MS, maxRetries: 0 })) {
+          if (typeof id === "string") ids.push(id);
+          if (ids.length >= MAX_LISTED) break;
+        }
+      } catch (error) {
+        throw toProviderError(error, key, NEVER, false);
+      }
+      return ids;
     },
   };
 }

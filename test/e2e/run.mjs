@@ -164,6 +164,9 @@ async function run(target) {
     await second.page.locator(".recent-open").first().click({ timeout: 30_000 });
     await second.page.getByRole("treeitem", { name: "basket.mjs", exact: true }).waitFor();
     assert.equal(await second.page.getByRole("button", { name: "Trust this folder" }).count(), 0);
+    // The chat and the open files are back as well.
+    await second.page.getByRole("log").getByText("Fixed: the total now counts quantities").waitFor();
+    await second.page.getByRole("tab", { name: "typed.py", exact: true }).waitFor();
   } finally {
     await second.close();
   }

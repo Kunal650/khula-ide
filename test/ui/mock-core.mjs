@@ -68,7 +68,7 @@ export function sampleFiles() {
   }));
 }
 
-export async function startMock({ port = 0, project = null, trusted = false, hasKey = true, trustMs = 0, files = sampleFiles() } = {}) {
+export async function startMock({ port = 0, project = null, trusted = false, hasKey = true, trustMs = 0, memory = {}, files = sampleFiles() } = {}) {
   const token = randomUUID();
   const calls = [];
   const sockets = new Set();
@@ -395,6 +395,12 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     "mcp.remove": ({ name }) => { mcp = mcp.filter((server) => server.config.name !== name); emit("mcp.changed", mcp); return mcp; },
     "mcp.reconnect": ({ name }) => connectMcp(mcp.find((server) => server.config.name === name)),
 
+    "window.load": () => structuredClone(memory),
+    "window.save": ({ key, value }) => { if (value === null) delete memory[key]; else memory[key] = value; return null; },
+    "settings.models": ({ baseUrl }) => {
+      if (/unreachable/.test(baseUrl ?? "")) fail("failed", "Could not reach the model server.");
+      return ["fast-lite", "fast-pro", "slow-pro"];
+    },
     "settings.get": () => settings,
     "settings.setModel": (model) => (settings = { ...settings, model }),
     "settings.setKey": ({ provider, key }) => (settings = { ...settings, hasKey: { ...settings.hasKey, [provider]: key !== "" } }),
