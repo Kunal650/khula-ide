@@ -29,8 +29,8 @@ or does is in a log you can read, and one button undoes all of its edits.
 ## Install
 
 Installers for Windows, macOS and Linux are on the
-[releases page](https://github.com/Kunal650/khula-ide/releases) once a version is
-published. They are not signed yet, so Windows and macOS warn before they open
+[releases page](https://github.com/Kunal650/khula-ide/releases). On Windows, take
+the `.exe`. They are not signed yet, so Windows and macOS warn before they open
 them. `SHA256SUMS.txt` lists their checksums.
 
 ## Run from source
