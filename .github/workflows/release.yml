@@ -70,10 +70,14 @@ jobs:
         with:
           path: files
           merge-multiple: true
-      - name: Create a draft release
+      - name: Create a draft release, or add the files to one that exists
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           (cd files && sha256sum * > SHA256SUMS.txt)
-          gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --generate-notes --title "Khula $TAG"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" files/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" files/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --generate-notes --title "Khula $TAG"
+          fi
