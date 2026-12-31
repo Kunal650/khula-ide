@@ -404,8 +404,10 @@ await flow("git: discard, pull, new branch, push", { mock: opened }, async (page
 await flow("rename a symbol and replace text, after a preview", { mock: opened }, async (page, mock) => {
   await page.getByRole("treeitem", { name: "src" }).waitFor();
   await page.keyboard.press("Control+p");
-  await page.keyboard.type("price.ts:4:18");
+  await page.keyboard.type("price.ts");
   await page.getByRole("option", { name: /price\.ts/ }).first().waitFor();
+  await page.keyboard.type(":4:18");
+  // At once: the list on the screen still belongs to the shorter text.
   await page.keyboard.press("Enter");
   await page.getByText("Line 4, column 18").waitFor();
   await page.locator(".code-host:visible .monaco-editor.focused").waitFor();

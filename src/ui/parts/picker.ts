@@ -25,6 +25,10 @@ export function openPicker(options: PickerOptions): void {
   let items: PickerItem[] = [];
   let active = 0;
   let turn = 0;
+  /** The list still belongs to what was typed before. */
+  let stale = false;
+  /** Enter was pressed meanwhile: it means the first match of the new list. */
+  let chosen = false;
 
   const input = h("input", {
     type: "text", role: "combobox", "aria-expanded": "true", "aria-controls": listId,
@@ -56,10 +60,13 @@ export function openPicker(options: PickerOptions): void {
   };
   const update = async (): Promise<void> => {
     const mine = ++turn;
+    stale = true;
+    chosen = false;
     let found: PickerItem[] = [];
     let message = options.empty;
     try { found = await options.find(input.value); } catch (error) { message = errorText(error); }
     if (mine !== turn) return;
+    stale = false;
     items = found;
     fill(list, items.map((item, index) => h("div", {
       id: `${listId}-${index}`, role: "option", class: "picker-item", "aria-selected": "false",
@@ -67,6 +74,8 @@ export function openPicker(options: PickerOptions): void {
     }, item.content)));
     note.textContent = items.length ? "" : message;
     setActive(0);
+    if (chosen && current === dialog) run(0);
+    chosen = false;
   };
 
   input.addEventListener("input", () => void update());
@@ -75,7 +84,10 @@ export function openPicker(options: PickerOptions): void {
     if (event.isComposing) return;
     if (event.key === "ArrowDown") setActive(active >= last ? 0 : active + 1);
     else if (event.key === "ArrowUp") setActive(active <= 0 ? Math.max(0, last) : active - 1);
-    else if (event.key === "Enter") run(active);
+    else if (event.key === "Enter") {
+      if (stale) chosen = true;
+      else run(active);
+    }
     else return;
     event.preventDefault();
   });

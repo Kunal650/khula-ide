@@ -366,7 +366,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       return { files: plan(wordAt(path, position), newName) };
     },
     "lsp.format": ({ path, content: text }) => (path.endsWith(".ts") ? { by: "Prettier", content: text.replaceAll(/ {2,}=/g, " =") } : null),
-    "search.files": ({ query }) => [...files.keys()].filter((path) => path.toLowerCase().includes(query.toLowerCase())),
+    "search.files": async ({ query }) => (await sleep(150), [...files.keys()].filter((path) => path.toLowerCase().includes(query.toLowerCase()))),
     "git.status": () => { needTrust(); return status(); },
     "git.diff": ({ path }) => ({ before: (files.get(path) ?? "").replace("1.15", "1.14").replace("let sum = 0", "let sum = 1"), after: files.get(path) ?? "" }),
     "git.stage": ({ paths }) => { git = git.map((f) => (paths.includes(f.path) ? { ...f, index: f.index === "?" ? "A" : "M", worktree: " " } : f)); return status(); },
