@@ -34,7 +34,7 @@ files: the window could be used 0.8 seconds after the start, a file was found by
 searching the text of all files took between 2 and 8 seconds. In a small project, 95 of 100 letters typed while the
 agent was writing were on the screen within 40 ms. These are single runs on one computer.
 
-The build stops when a library in the core has a licence that is not on a short list of open ones.
+The build stops when a library in the core or the window has a licence that is not on a short list of open ones.
 
 Cost figures are estimates from a price list in the code (`src/core/providers/prices.ts`).
 Your provider's bill is what counts.

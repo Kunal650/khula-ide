@@ -4,6 +4,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";
+import { mustBeFine } from "./licences.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const started = Date.now();
@@ -19,9 +20,6 @@ const common = {
   external: ["node-pty", "electron", "bufferutil", "utf-8-validate"],
 };
 
-/** Ours is Apache-2.0. Anything else than these needs a person to look at it first. */
-const FINE = /^\(?(MIT|ISC|BSD-2-Clause|BSD-3-Clause|0BSD|Apache-2\.0|BlueOak-1\.0\.0|Unlicense|CC0-1\.0|Python-2\.0)( (OR|AND) [\w.-]+)*\)?$/;
-
 /** The licences of all packages in a bundle, and of those that are shipped beside it as they are. */
 async function licenses(inputs, beside) {
   const folders = new Set(beside.map((name) => `node_modules/${name}`));
@@ -31,7 +29,7 @@ async function licenses(inputs, beside) {
   }
   const parts = await Promise.all([...folders].sort().map(async (folder) => {
     const { name, version, license } = JSON.parse(await readFile(path.join(root, folder, "package.json"), "utf8"));
-    if (!FINE.test(license ?? "")) throw new Error(`${name} ${version} has the licence "${license}". See FINE in scripts/build.mjs.`);
+    mustBeFine(`${name} ${version}`, license);
     const files = (await readdir(path.join(root, folder))).filter((file) => /^(licen[cs]e|notice|copying)/i.test(file)).sort();
     const texts = await Promise.all(files.map((file) => readFile(path.join(root, folder, file), "utf8")));
     return `## ${name} - ${version} (${license})\n\n${texts.map((text) => text.trim()).join("\n\n") || "The package has no licence text of its own."}\n`;
@@ -70,6 +68,11 @@ async function ui() {
   const { build } = await import("vite");
   process.chdir(root); // The root in the config is relative to the working directory.
   await build({ configFile, logLevel: "warn" });
+  // Vite lists the libraries in the window; each has a line such as "## name - 1.0.0 (MIT)".
+  const listed = (await readFile(`${root}/dist/ui/third-party-licenses.md`, "utf8")).matchAll(/^## (.+? - \S+)(?: \((.*)\))?$/gm);
+  let count = 0;
+  for (const [, name, license] of listed) { mustBeFine(name, license); count++; }
+  if (count === 0) throw new Error("The list of the window's libraries is empty.");
 }
 
 const results = await Promise.allSettled([core(), desktop(), ui()]);
