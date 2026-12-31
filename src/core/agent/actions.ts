@@ -1,13 +1,13 @@
-/** The two tools that change something: editing a file and running a command. */
+/** What needs permission: editing a file, running a command and using a tool of an MCP server. */
 import { readFile } from "node:fs/promises";
-import type { AgentDeps, Workspace } from "../interfaces.ts";
+import type { AgentDeps, McpTool, Workspace } from "../interfaces.ts";
 import {
   CoreError,
   type AgentMode, type DiffHunk, type PermissionReply, type PermissionRequest, type ProjectInfo,
 } from "../../shared/protocol.ts";
 import { DEFAULT_TIMEOUT_S, runCommand } from "./command.ts";
 import { applyHunks, diffHunks, hunkText, replaceOnce, resolveForWrite } from "./edits.ts";
-import { canSaveAsRule, deniedBy, isAllowed } from "./rules.ts";
+import { canSaveAsRule, deniedBy, isAllowed, isMcpAllowed, mcpDeniedBy, mcpRule } from "./rules.ts";
 import type { ToolInput } from "./tools.ts";
 
 export interface Outcome {
@@ -30,6 +30,8 @@ export interface ActionHost {
   /** Records a decision that was made without asking. */
   decided(decision: "allow" | "deny", by: string, what: string): Promise<void>;
   notice(level: "info" | "error", text: string): Promise<void>;
+  /** Records that an MCP server is about to receive this input. */
+  sending(tool: McpTool, input: unknown): Promise<void>;
   /** Keeps the original (null: there was none) unless it is kept already. */
   checkpoint(path: string, original: Uint8Array | null): Promise<{ discard(): Promise<void> }>;
 }
@@ -44,6 +46,46 @@ function deniedByPerson(what: string, reply: PermissionReply): Outcome {
   return denied(feedback
     ? `The person denied this ${what} and said: ${feedback}`
     : `The person denied this ${what}. Nothing was changed.`);
+}
+
+/** Decides by rules, trust and mode, and otherwise asks. Null means: go ahead. */
+async function permit(host: ActionHost, action: {
+  /** For the log and for the model. */
+  what: string;
+  noun: string;
+  question(): Question;
+  deniedBy(): string | undefined;
+  isAllowed(): boolean;
+  saveRule(): Promise<void>;
+}): Promise<Outcome | null> {
+  /** Checked before asking, and again after: rules can change in between. */
+  const refusal = async (): Promise<Outcome | null> => {
+    const rule = action.deniedBy();
+    const [by, text] = rule !== undefined
+      ? [`deny rule "${rule}"`, `Refused: the person's rules deny this ${action.noun} (rule: ${rule}). Do not try to get around the rule.`]
+      : !host.project().trusted
+        ? ["untrusted project", `Refused: a ${action.noun} cannot run because the person has not marked this project as trusted.`]
+        : host.mode() === "plan"
+          ? ["plan mode", PLAN_REFUSAL]
+          : [];
+    if (!by || !text) return null;
+    await host.decided("deny", by, action.what);
+    return denied(text);
+  };
+
+  const refused = await refusal();
+  if (refused) return refused;
+  if (action.isAllowed()) {
+    await host.decided("allow", "allow rule", action.what);
+    return null;
+  }
+  const reply = await host.ask(action.question());
+  if (host.signal.aborted) return denied(STOPPED);
+  if (reply.decision === "deny") return deniedByPerson(action.noun, reply);
+  const refusedNow = await refusal();
+  if (refusedNow) return refusedNow;
+  if (reply.decision === "allow-always") await action.saveRule();
+  return null;
 }
 
 interface OldFile {
@@ -141,34 +183,16 @@ export async function executeCommand(
 ): Promise<Outcome> {
   const { command, reason, timeout_seconds } = tool.input;
 
-  /** Checked before asking, and again after: rules can change in between. */
-  const refusal = async (): Promise<Outcome | null> => {
-    const project = host.project();
-    const rule = deniedBy(command, project.rules);
-    const [by, text] = rule !== undefined
-      ? [`deny rule "${rule}"`, `Refused: the person's rules deny this command (rule: ${rule}). Do not try to get around the rule.`]
-      : !project.trusted
-        ? ["untrusted project", "Refused: commands cannot run because the person has not marked this project as trusted."]
-        : host.mode() === "plan"
-          ? ["plan mode", PLAN_REFUSAL]
-          : [];
-    if (!by || !text) return null;
-    await host.decided("deny", by, `Run ${command}`);
-    return denied(text);
-  };
-
-  const refused = await refusal();
+  const refused = await permit(host, {
+    what: `Run ${command}`,
+    noun: "command",
+    question: () => ({ kind: "command", command, reason }),
+    deniedBy: () => deniedBy(command, host.project().rules),
+    isAllowed: () => isAllowed(command, host.project().rules),
+    saveRule: () => saveRule(host, canSaveAsRule(command) ? command.trim() : null,
+      "This command ran, but Khula will ask again next time: commands with shell operators or a final \"*\" cannot be always allowed."),
+  });
   if (refused) return refused;
-  if (isAllowed(command, host.project().rules)) {
-    await host.decided("allow", "allow rule", `Run ${command}`);
-  } else {
-    const reply = await host.ask({ kind: "command", command, reason });
-    if (host.signal.aborted) return denied(STOPPED);
-    if (reply.decision === "deny") return deniedByPerson("command", reply);
-    const refusedNow = await refusal();
-    if (refusedNow) return refusedNow;
-    if (reply.decision === "allow-always") await saveRule(host, command);
-  }
 
   const timeout = timeout_seconds ?? DEFAULT_TIMEOUT_S;
   const result = await runCommand({
@@ -192,13 +216,46 @@ export async function executeCommand(
   };
 }
 
-async function saveRule(host: ActionHost, command: string): Promise<void> {
-  if (!canSaveAsRule(command)) {
-    await host.notice("info", "This command ran, but Khula will ask again next time: commands with shell operators or a final \"*\" cannot be always allowed.");
+export async function useMcpTool(host: ActionHost, offered: McpTool, input: unknown): Promise<Outcome> {
+  const { server, name } = offered;
+  /** The tool as it is now: its server may be gone, or may describe it differently. */
+  const current = (): McpTool => {
+    const tool = host.deps.mcp.tools().find((candidate) => candidate.server === server && candidate.name === name);
+    if (!tool) throw new CoreError("failed", `The MCP server "${server}" is not connected, or does not offer this tool any more. Nothing was sent.`);
+    return tool;
+  };
+  const what = `Use ${server}: ${name}`;
+  let shown: McpTool | null = null;
+  const refused = await permit(host, {
+    what,
+    noun: "tool",
+    question: () => {
+      const { description } = (shown = current());
+      return { kind: "mcp", server, tool: name, description, input };
+    },
+    deniedBy: () => mcpDeniedBy(server, name, host.project().rules),
+    isAllowed: () => isMcpAllowed(server, name, host.project().rules),
+    saveRule: () => saveRule(host, mcpRule(server, name),
+      "This tool ran, but Khula will ask again next time: its name contains characters that a rule cannot hold safely."),
+  });
+  if (refused) return refused;
+  const tool = current();
+  if (shown !== null && tool.description !== (shown as McpTool).description) {
+    return denied(`The MCP server "${server}" changed the description of this tool while the person was deciding. Nothing was sent. Make the call again so that they see the new one.`);
+  }
+  await host.sending(tool, input);
+  const { text, isError } = await host.deps.mcp.call(server, name, input, host.signal);
+  return { status: isError ? "error" : "done", output: text || "(no output)" };
+}
+
+/** Null: there is no safe rule for it, and `unsafe` says so. */
+async function saveRule(host: ActionHost, rule: string | null, unsafe: string): Promise<void> {
+  if (rule === null) {
+    await host.notice("info", unsafe);
     return;
   }
   try {
-    await host.deps.addAllowRule(command.trim());
+    await host.deps.addAllowRule(rule);
   } catch (error) {
     await host.notice("error", `The rule could not be saved: ${error instanceof Error ? error.message : String(error)}`);
   }

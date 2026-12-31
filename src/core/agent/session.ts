@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
-import type { AgentDeps, Workspace } from "../interfaces.ts";
+import type { AgentDeps, McpTool, Workspace } from "../interfaces.ts";
 import {
   CoreError,
   type ActivityEntry, type AgentMode, type PermissionReply, type PermissionRequest, type ProjectInfo,
@@ -13,8 +13,9 @@ import {
   ProviderError,
   type Message, type ModelResponse, type ProviderFactory, type ToolCall, type ToolResult, type ToolSpec, type UserPart,
 } from "../providers/types.ts";
-import { type ActionHost, type Outcome, type Question, editFile, executeCommand } from "./actions.ts";
+import { type ActionHost, type Outcome, type Question, editFile, executeCommand, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
+import { type McpOffer, offerMcpTools } from "./mcp.ts";
 import { continuation, modeNote, note, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
 import { ActivityLog, closeToolCalls, type SessionData, sessionDir, writeAtomic } from "./store.ts";
 import { parseTool, runReadTool, type ToolInput, toolSpecs, toolTitle } from "./tools.ts";
@@ -61,6 +62,8 @@ export class AgentSession {
   #saving: Promise<void> = Promise.resolve();
   /** Rebuilt for each send, and when trust changes. */
   #system: { trusted: boolean; text: string } | null = null;
+  /** The MCP tools of this turn. They change only from one send to the next. */
+  #mcp: McpOffer = { specs: [], tools: new Map(), left: "" };
 
   constructor(options: SessionOptions) {
     this.data = options.data;
@@ -105,6 +108,9 @@ export class AgentSession {
       throw new CoreError("failed", `The session could not be saved: ${errorText(error)}`);
     }
     this.#emitItem(item);
+    const { left } = this.#mcp;
+    this.#mcp = offerMcpTools(this.#project().trusted ? this.#deps.mcp.tools() : []);
+    if (this.#mcp.left && this.#mcp.left !== left) this.#notice("info", this.#mcp.left);
     this.#emitStatus();
     this.#run = this.#turn(controller.signal);
   }
@@ -342,7 +348,7 @@ export class AgentSession {
       this.#deps.emit("session.delta", { sessionId: this.data.id, itemId: screen.item.id, text: delta });
     };
     try {
-      const response = await this.#request(this.data.history, toolSpecs(this.data.offersPlan), "turn", signal, onText);
+      const response = await this.#request(this.data.history, this.#toolSpecs(), "turn", signal, onText);
       // The size the next request will at least have.
       if (this.data.floorTokens < 0) this.data.floorTokens = this.data.lastInputTokens;
       return response;
@@ -356,6 +362,10 @@ export class AgentSession {
       }
       this.#emitStatus();
     }
+  }
+
+  #toolSpecs(): ToolSpec[] {
+    return [...toolSpecs(this.data.offersPlan), ...this.#mcp.specs];
   }
 
   #lastRawKey = "";
@@ -421,7 +431,7 @@ export class AgentSession {
         instructions = { file: instructionsFile, text: content.slice(0, MAX_INSTRUCTIONS) };
         this.data.newFiles.push(instructionsFile);
       } catch (error) {
-        await this.#notice("error", `The project instructions in ${instructionsFile} could not be read: ${errorText(error)}`);
+        this.#notice("error", `The project instructions in ${instructionsFile} could not be read: ${errorText(error)}`);
       }
     }
     const text = systemPrompt({ projectName: name, platform: process.platform, instructions });
@@ -443,7 +453,7 @@ export class AgentSession {
     const attempts: (() => Promise<ModelResponse>)[] = [];
     const silent = () => {};
     if (!overflow) {
-      attempts.push(() => this.#request([...data.history, ask], toolSpecs(data.offersPlan), "summary", signal, silent));
+      attempts.push(() => this.#request([...data.history, ask], this.#toolSpecs(), "summary", signal, silent));
     }
     // When the conversation itself does not fit, summarise extracts of it.
     const limit = this.#deps.getModel().contextLimit || DEFAULT_CONTEXT_LIMIT;
@@ -476,7 +486,7 @@ export class AgentSession {
     data.lastInputTokens = 0;
     data.floorTokens = -1;
     data.filesInHistory = [];
-    await this.#notice("info", "The conversation became long, so the model now works from a summary of it. Everything is still shown here.");
+    this.#notice("info", "The conversation became long, so the model now works from a summary of it. Everything is still shown here.");
     await this.save();
     this.#emitStatus();
   }
@@ -489,8 +499,9 @@ export class AgentSession {
     const { data } = this;
     let bad = 0;
     for (const call of calls) {
+      const mcpTool = this.#mcp.tools.get(call.name);
       const item = this.#addItem({
-        type: "tool", name: call.name, title: toolTitle(call.name, call.input), input: call.input, status: "running", output: "",
+        type: "tool", name: call.name, title: mcpTool ? mcpTitle(mcpTool) : toolTitle(call.name, call.input), input: call.input, status: "running", output: "",
       }) as ToolItem;
       this.#emitItem(item);
       // On disk first: after a crash it is visible that this had begun.
@@ -504,6 +515,13 @@ export class AgentSession {
       } else if (call.invalid !== undefined) {
         bad++;
         outcome = { status: "error", output: `Not run: the input is not valid JSON: ${JSON.stringify({ INVALID_JSON: call.invalid.slice(0, 2000) })}` };
+      } else if (mcpTool) {
+        try {
+          outcome = await useMcpTool(this.#host(signal), mcpTool, call.input);
+        } catch (error) {
+          outcome = { status: "error", output: signal.aborted ? "Stopped by the person." : errorText(error) };
+        }
+        if (outcome.status !== "denied") data.newCommands.push(`mcp:${mcpTool.server}/${mcpTool.name}`);
       } else {
         let tool: ToolInput | undefined;
         try {
@@ -520,7 +538,9 @@ export class AgentSession {
         type: "tool-result", callId: call.id, output: outcome.output, isError: outcome.status !== "done",
       };
       data.results.push(result);
-      await this.#record("tool", item.title, { name: call.name, input: call.input, status: outcome.status });
+      await this.#record("tool", item.title, {
+        name: call.name, ...(mcpTool ? { server: mcpTool.server, tool: mcpTool.name } : {}), input: call.input, status: outcome.status,
+      });
       await this.save();
       this.#emitItem(item);
       this.#emitStatus();
@@ -573,7 +593,8 @@ export class AgentSession {
       switchMode: (mode) => this.#switchMode(mode),
       ask: (question) => this.#ask(question, signal),
       decided: (decision, by, what) => this.#record("permission", `${decision === "allow" ? "Allowed" : "Denied"} by ${by}: ${what}`, { decision, by }),
-      notice: (level, text) => this.#notice(level, text),
+      notice: async (level, text) => this.#notice(level, text),
+      sending: ({ server, name }, input) => this.#record("tool", `Sent input to the MCP server ${server} (${name})`, { server, tool: name, input }),
       checkpoint: (file, original) => this.#checkpoint(file, original),
     };
   }
@@ -605,7 +626,8 @@ export class AgentSession {
     });
     this.#pending.delete(id);
     this.#emitStatus();
-    const what = question.kind === "edit" ? `edit ${question.path}` : question.kind === "command" ? `run ${question.command}` : "plan";
+    const what = question.kind === "edit" ? `edit ${question.path}` : question.kind === "command" ? `run ${question.command}`
+      : question.kind === "mcp" ? `use ${question.server}: ${question.tool}` : "plan";
     const by = signal.aborted ? "stop" : "person";
     await this.#record("permission", `${reply.decision === "deny" ? "Denied" : "Allowed"} by ${by}: ${what}`, { ...reply, by });
     return reply;
@@ -665,7 +687,7 @@ export class AgentSession {
     return full;
   }
 
-  async #notice(level: "info" | "error", text: string): Promise<void> {
+  #notice(level: "info" | "error", text: string): void {
     this.#emitItem(this.#addItem({ type: "notice", level, text: this.#redact(text) }));
   }
 
@@ -710,6 +732,11 @@ export class AgentSession {
 function titleFrom(text: string): string {
   const line = text.trim().split("\n")[0]!.replace(/\s+/g, " ").trim();
   return line.length > 60 ? `${line.slice(0, 59).trimEnd()}…` : line;
+}
+
+function mcpTitle({ server, name }: McpTool): string {
+  const line = `Use ${server}: ${name}`.replace(/\s+/g, " ");
+  return line.length > 160 ? `${line.slice(0, 159)}…` : line;
 }
 
 function errorText(error: unknown): string {

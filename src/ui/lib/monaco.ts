@@ -6,6 +6,7 @@ import HtmlWorker from "monaco-editor/language/html/html.worker.js?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker.js?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker.js?worker";
 import { color, theme, themeChanged } from "../parts/theme.ts";
+import "./language-local.ts";
 
 const WORKERS: Record<string, new () => Worker> = {
   css: CssWorker, scss: CssWorker, less: CssWorker,
@@ -17,18 +18,6 @@ const WORKERS: Record<string, new () => Worker> = {
 self.MonacoEnvironment = {
   getWorker: (_id, name) => new (WORKERS[name] ?? EditorWorker)(),
 };
-
-// Only open files are loaded, so "cannot find module" would be wrong on every import.
-for (const defaults of [monaco.typescript.typescriptDefaults, monaco.typescript.javascriptDefaults]) {
-  defaults.setDiagnosticsOptions({ noSemanticValidation: true, noSyntaxValidation: false });
-  defaults.setCompilerOptions({
-    target: monaco.typescript.ScriptTarget.ESNext,
-    module: monaco.typescript.ModuleKind.ESNext,
-    jsx: monaco.typescript.JsxEmit.Preserve,
-    allowJs: true,
-    allowNonTsExtensions: true,
-  });
-}
 
 // Links inside files are untrusted: open web addresses outside Khula, ignore the rest.
 monaco.editor.registerLinkOpener({
@@ -66,6 +55,22 @@ function applyTheme(): void {
       "editorWidget.background": color("raised"),
       "editorWidget.border": color("line"),
       "focusBorder": color("accent"),
+      "editorSuggestWidget.selectedBackground": color("accent-soft"),
+      "editorSuggestWidget.selectedForeground": color("ink"),
+      "editorSuggestWidget.highlightForeground": color("accent"),
+      "editorSuggestWidget.focusHighlightForeground": color("accent"),
+      "list.activeSelectionBackground": color("accent-soft"),
+      "list.activeSelectionForeground": color("ink"),
+      "list.inactiveSelectionBackground": color("accent-soft"),
+      "list.hoverBackground": color("line-active"),
+      "list.highlightForeground": color("accent"),
+      "peekView.border": color("accent"),
+      "peekViewEditor.background": color("paper"),
+      "peekViewEditorGutter.background": color("paper"),
+      "peekViewResult.background": color("raised"),
+      "peekViewResult.selectionBackground": color("accent-soft"),
+      "peekViewResult.selectionForeground": color("ink"),
+      "peekViewTitle.background": color("raised"),
       "minimap.background": color("paper"),
       "scrollbarSlider.background": `${color("ink-3")}40`,
       "diffEditor.insertedTextBackground": `${color("added")}30`,
@@ -113,8 +118,5 @@ export const diffOptions: monaco.editor.IStandaloneDiffEditorConstructionOptions
   ariaLabel: "Changes",
 };
 
-export function modelUri(path: string, scheme = "khula"): monaco.Uri {
-  return monaco.Uri.from({ scheme, path: `/${path}` });
-}
-
+export { modelUri, openPlacesWith } from "./language-providers.ts";
 export { monaco };

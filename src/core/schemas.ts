@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
+import type { McpServerConfig, Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
 
 const none = z.object({});
 const filePath = z.string().max(4096);
@@ -8,6 +8,10 @@ const text = z.string().max(2_000_000);
 const provider = z.enum(["anthropic", "openai-compatible"]);
 const size = z.int().min(1).max(1000);
 const paths = z.array(filePath).min(1).max(100_000);
+/** A file open in an editor: at most what fs.read gives, and some typing. */
+const document = z.string().max(10_000_000);
+const place = z.int().min(1).max(100_000_000);
+const position = z.object({ line: place, column: place });
 const pattern = z.string().trim().min(1).max(1000);
 
 export const rulesSchema: z.ZodType<PermissionRules> = z.object({
@@ -21,6 +25,43 @@ export const modelConfigSchema: z.ZodType<ModelConfig> = z.object({
   baseUrl: z.url({ protocol: /^https?$/ }).max(2000).optional(),
   contextLimit: z.int().min(1000).max(100_000_000).optional(),
 });
+
+const serverName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, "Use 1 to 32 lowercase letters, digits, \"-\" and \"_\", starting with a letter or digit.");
+const noNul = (value: string): boolean => !value.includes("\0");
+
+/** Plain HTTP would show the secrets to the network, so it is for this computer only. */
+function isSafeUrl(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const { protocol, hostname, username, password } = new URL(value);
+  const local = hostname === "localhost" || hostname === "[::1]" || /^127\.\d+\.\d+\.\d+$/.test(hostname);
+  return !username && !password && (protocol === "https:" || (protocol === "http:" && local));
+}
+
+/** Headers that the MCP client or HTTP itself sets. */
+const RESERVED_HEADER = /^(mcp-.*|host|connection|content-.*|accept|transfer-encoding|te|trailer|upgrade|keep-alive|expect|last-event-id)$/i;
+
+export const mcpServerSchema: z.ZodType<McpServerConfig> = z.discriminatedUnion("transport", [
+  z.object({
+    name: serverName,
+    enabled: z.boolean(),
+    secretNames: z.array(z.string().max(200).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Not a valid name for an environment variable.")).max(50),
+    transport: z.literal("stdio"),
+    command: z.string().trim().min(1, "Give the program to run.").max(4096).refine(noNul, "The program contains an invalid character.")
+      // It would be looked up in the open project, which must not provide the program.
+      .refine((value) => !/[\\/]/.test(value) || /^([\\/]|[A-Za-z]:[\\/])/.test(value), "Give the name of a program on your PATH, or its full path."),
+    args: z.array(z.string().max(10_000).refine(noNul, "An argument contains an invalid character.")).max(200),
+  }),
+  z.object({
+    name: serverName,
+    enabled: z.boolean(),
+    secretNames: z.array(z.string().max(200).regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/, "Not a valid name for a header.")
+      .refine((name) => !RESERVED_HEADER.test(name), "Khula sets this header itself.")).max(50),
+    transport: z.literal("http"),
+    url: z.string().trim().max(4000).refine(isSafeUrl, "Use an address that starts with https://, or http://localhost for this computer, without a user name or password in it."),
+  }),
+]).refine(
+  ({ secretNames }) => new Set(secretNames.map((name) => name.toLowerCase())).size === secretNames.length,
+  "Two secrets have the same name.");
 
 /** What a client may send. Everything is checked here, before any handler runs. */
 export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
@@ -53,6 +94,32 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "terminal.write": z.object({ id, data: text }),
   "terminal.resize": z.object({ id, cols: size, rows: size }),
   "terminal.close": z.object({ id }),
+
+  "mcp.list": none,
+  "mcp.save": z.object({
+    config: mcpServerSchema,
+    secrets: z.record(z.string().max(200), z.string().max(100_000).refine(noNul, "A value contains an invalid character.")).optional(),
+  }).superRefine(({ config, secrets = {} }, issues) => {
+    for (const [name, value] of Object.entries(secrets)) {
+      // Never the value: this message is shown.
+      if (!config.secretNames.includes(name)) issues.addIssue({ code: "custom", message: `${name} is not among the names of the secrets.` });
+      else if (config.transport === "http" && !/^([\x21-\x7e]([\x20-\x7e]*[\x21-\x7e])?)?$/.test(value)) {
+        issues.addIssue({ code: "custom", message: `The value of ${name} contains characters that a header cannot hold.` });
+      }
+    }
+  }),
+  "mcp.remove": z.object({ name: serverName }),
+  "mcp.reconnect": z.object({ name: serverName }),
+
+  "lsp.open": z.object({ path: filePath, content: document }),
+  "lsp.change": z.object({ path: filePath, content: document }),
+  "lsp.close": z.object({ path: filePath }),
+  "lsp.completion": z.object({ path: filePath, position, trigger: z.string().max(10).optional() }),
+  "lsp.hover": z.object({ path: filePath, position }),
+  "lsp.definition": z.object({ path: filePath, position }),
+  "lsp.references": z.object({ path: filePath, position }),
+  "lsp.signature": z.object({ path: filePath, position }),
+  "lsp.status": none,
 
   "settings.get": none,
   "settings.setModel": modelConfigSchema,

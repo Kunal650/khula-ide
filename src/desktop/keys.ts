@@ -1,12 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { safeStorage } from "electron";
-import type { StoredKeys } from "../core/secrets.ts";
+import type { SecretId, StoredKeys } from "../core/secrets.ts";
 import { writeAtomic } from "../core/workspace/atomic.ts";
-import type { ProviderId } from "../shared/protocol.ts";
 
-const PROVIDERS: readonly ProviderId[] = ["anthropic", "openai-compatible"];
+const isSecretId = (id: string): id is SecretId => id === "anthropic" || id === "openai-compatible" || id.startsWith("mcp:");
 
-/** Provider keys in a file, encrypted with a key that the operating system keeps. */
+/** Provider keys and secrets of MCP servers in a file, encrypted with a key that the operating system keeps. */
 export class KeyFile {
   readonly #path: string;
   #queue: Promise<unknown> = Promise.resolve();
@@ -29,26 +28,30 @@ export class KeyFile {
   async load(): Promise<StoredKeys> {
     if (!await this.canPersist()) return {};
     const keys: StoredKeys = {};
-    for (const [provider, encrypted] of Object.entries(await this.#read())) {
+    for (const [id, encrypted] of await this.#read()) {
       try {
         const { result } = await safeStorage.decryptStringAsync(Buffer.from(encrypted, "base64"));
-        keys[provider as ProviderId] = result;
+        keys[id] = result;
       } catch {
-        console.error(`The stored key for ${provider} could not be decrypted. Enter it again.`);
+        console.error(`The stored key ${id} could not be decrypted. Enter it again.`);
       }
     }
     return keys;
   }
 
   /** "" removes the key. Resolves to whether keys are being kept. */
-  save(provider: ProviderId, key: string): Promise<boolean> {
+  save(id: SecretId, value: string): Promise<boolean> {
     const result = this.#queue.then(async () => {
-      if (!await this.canPersist()) return false;
+      const kept = await this.canPersist();
       const all = await this.#read();
-      if (key) all[provider] = (await safeStorage.encryptStringAsync(key)).toString("base64");
-      else delete all[provider];
-      await writeAtomic(this.#path, JSON.stringify(all), 0o600);
-      return true;
+      if (!value) {
+        // Also when nothing new can be stored, so that a removed key is really gone.
+        if (all.delete(id)) await this.#write(all);
+      } else if (kept) {
+        all.set(id, (await safeStorage.encryptStringAsync(value)).toString("base64"));
+        await this.#write(all);
+      }
+      return kept;
     }).catch(() => {
       console.error("The key could not be stored. It is kept until Khula closes.");
       return false;
@@ -57,12 +60,18 @@ export class KeyFile {
     return result;
   }
 
-  async #read(): Promise<StoredKeys> {
+  #write(all: Map<SecretId, string>): Promise<void> {
+    return writeAtomic(this.#path, JSON.stringify(Object.fromEntries(all)), 0o600);
+  }
+
+  /** Encrypted values by id. */
+  async #read(): Promise<Map<SecretId, string>> {
     try {
       const value = JSON.parse(await readFile(this.#path, "utf8")) as Record<string, unknown>;
-      return Object.fromEntries(PROVIDERS.flatMap((p) => (typeof value[p] === "string" ? [[p, value[p]]] : [])));
+      return new Map(Object.entries(value).filter((entry): entry is [SecretId, string] =>
+        isSecretId(entry[0]) && typeof entry[1] === "string"));
     } catch {
-      return {}; // Not there yet, or damaged.
+      return new Map(); // Not there yet, or damaged.
     }
   }
 }

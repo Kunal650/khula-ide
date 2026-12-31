@@ -2,6 +2,8 @@ import { CoreError, type Method, type Methods, type ProjectInfo, type Settings }
 import { childEnv } from "./child-env.ts";
 import type { Client, ClientHub } from "./clients.ts";
 import type { AgentDeps, AgentService } from "./interfaces.ts";
+import { LanguageService } from "./lsp/index.ts";
+import { McpService } from "./mcp/index.ts";
 import { Project } from "./project.ts";
 import { paramSchemas } from "./schemas.ts";
 import type { KeyRing } from "./secrets.ts";
@@ -26,11 +28,21 @@ export class Core {
   readonly #options: CoreOptions;
   readonly #terminals = new Terminals(childEnv);
   readonly #agent: AgentService;
+  readonly #mcp: McpService;
   #project: Project | null = null;
+  /** Of the open project. Starts nothing by itself. */
+  #language: LanguageService | null = null;
   #opening: Promise<unknown> = Promise.resolve();
 
   constructor(options: CoreOptions) {
     this.#options = options;
+    this.#mcp = new McpService({
+      state: options.state,
+      keys: options.keys,
+      emit: options.hub.emit,
+      childEnv,
+      getRoot: () => (this.#project?.trusted ? this.#project.root : null),
+    });
     this.#agent = options.createAgent({
       dataDir: options.state.dataDir,
       emit: options.hub.emit,
@@ -44,6 +56,7 @@ export class Core {
           rules: { ...record.rules, allow: [...new Set([...record.rules.allow, pattern])] },
         }));
       },
+      mcp: this.#mcp,
       childEnv,
     });
   }
@@ -66,8 +79,9 @@ export class Core {
     return (await handler(parsed.data, client)) ?? null;
   }
 
-  /** Terminals end with their client, which has no way to find them again. */
+  /** Terminals and open documents end with their client, which has no way to find them again. */
   clientLeft(client: Client): void {
+    this.#language?.clientLeft(client);
     this.#terminals.killAll(client);
   }
 
@@ -77,7 +91,13 @@ export class Core {
       if (this.#project?.root === root) return this.#project.info(); // A window was reloaded.
       const next = Project.open(root, this.#options.state, {
         childEnv,
-        onChange: (paths) => this.#options.hub.emit("fs.changed", { paths }),
+        onChange: (paths) => {
+          this.#options.hub.emit("fs.changed", { paths });
+          language.filesChanged(paths);
+        },
+      });
+      const language = new LanguageService({
+        root, childEnv, emit: this.#options.hub.emit, normalise: (path) => next.files.guard.normalise(path),
       });
       try {
         await this.#stopWork();
@@ -86,8 +106,11 @@ export class Core {
         throw error;
       }
       this.#project?.close();
+      this.#language?.stop(); // Again: a window may just have opened a file.
       this.#project = next;
+      this.#language = language;
       this.#options.onProjectOpened?.(root);
+      void this.#mcp.sync().catch(() => {});
       return next.info();
     });
     this.#opening = result.catch(() => {});
@@ -99,13 +122,16 @@ export class Core {
       await this.#stopWork();
     } finally {
       this.#project?.close();
-      this.#project = null;
+      this.#language?.stop();
+      this.#project = this.#language = null;
+      await this.#mcp.sync(); // Without a project, this ends what a change just now has started.
     }
   }
 
   async #stopWork(): Promise<void> {
     this.#terminals.killAll();
-    await this.#agent.shutdown();
+    this.#language?.stop();
+    await Promise.all([this.#agent.shutdown(), this.#mcp.stop()]);
   }
 
   #open(): Project {
@@ -122,6 +148,12 @@ export class Core {
     return project;
   }
 
+  /** Language servers read the project's settings, and can run programs that those name. */
+  #languages(): LanguageService {
+    this.#trusted();
+    return this.#language!;
+  }
+
   #settings(): Settings {
     const { state, keys } = this.#options;
     return { model: state.model, hasKey: keys.hasKey(), keysPersisted: keys.persisted };
@@ -135,6 +167,7 @@ export class Core {
       await this.#options.state.updateProject(project.root, (record) => ({ ...record, trusted }));
       // Withdrawing trust also ends what it had allowed to start.
       if (!trusted && project === this.#project) await this.#stopWork();
+      await this.#mcp.sync();
       return project.info();
     },
     "project.setRules": async (rules) => {
@@ -182,6 +215,34 @@ export class Core {
       this.#terminals.close(client, id);
       return null;
     },
+
+    "lsp.open": ({ path, content }, client) => {
+      this.#languages().open(client, path, content);
+      return null;
+    },
+    "lsp.change": ({ path, content }, client) => {
+      this.#languages().change(client, path, content);
+      return null;
+    },
+    "lsp.close": ({ path }, client) => {
+      this.#open();
+      this.#language?.close(client, path);
+      return null;
+    },
+    "lsp.completion": ({ path, position, trigger }, client) => this.#languages().completion(client, path, position, trigger),
+    "lsp.hover": ({ path, position }, client) => this.#languages().hover(client, path, position),
+    "lsp.definition": ({ path, position }) => this.#languages().definition(path, position),
+    "lsp.references": ({ path, position }) => this.#languages().references(path, position),
+    "lsp.signature": ({ path, position }, client) => this.#languages().signature(client, path, position),
+    "lsp.status": () => {
+      this.#open();
+      return this.#language!.status();
+    },
+
+    "mcp.list": () => this.#mcp.list(),
+    "mcp.save": ({ config, secrets }) => this.#mcp.save(config, secrets),
+    "mcp.remove": ({ name }) => this.#mcp.remove(name),
+    "mcp.reconnect": ({ name }) => this.#mcp.reconnect(name),
 
     "settings.get": () => this.#settings(),
     "settings.setModel": async (model) => {

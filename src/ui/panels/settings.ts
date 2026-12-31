@@ -1,51 +1,21 @@
-/** Model, key, rules, trust and looks. */
+/** Model, key, MCP servers, rules, trust and looks. */
 import type { ModelConfig, ProviderId, Settings } from "../../shared/protocol.ts";
 import { setTrust } from "../app.ts";
 import { fill, h, uid } from "../lib/dom.ts";
-import type { Child } from "../lib/dom.ts";
-import { errorText, rpc } from "../lib/rpc.ts";
+import { rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { openDialog } from "../parts/dialog.ts";
 import { setTheme, themeChoice } from "../parts/theme.ts";
 import type { ThemeChoice } from "../parts/theme.ts";
-import { announce } from "../parts/announce.ts";
 import { store } from "../state.ts";
+import { field, outcome } from "./form.ts";
+import { closeMcpSection, mcpSection } from "./mcp.ts";
 
 const SUGGESTED = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
 const PRESETS = [
   { name: "Ollama", url: "http://localhost:11434/v1" },
   { name: "LM Studio", url: "http://localhost:1234/v1" },
 ];
-
-function field(text: string, control: HTMLElement, hint?: Child): HTMLElement {
-  control.id ||= uid("field");
-  const hintId = uid("hint");
-  if (hint) control.setAttribute("aria-describedby", hintId);
-  return h("div", { class: "field" }, h("label", { for: control.id }, text), control, hint ? h("p", { class: "hint-text", id: hintId }, hint) : null);
-}
-
-/** A line under a form that says how saving went. */
-function outcome(): { element: HTMLElement; run: (action: () => Promise<unknown>, done: string) => Promise<boolean> } {
-  const element = h("p", { class: "outcome" });
-  return {
-    element,
-    run: async (action, done) => {
-      element.className = "outcome";
-      element.textContent = "Saving\u2026";
-      try {
-        await action();
-        element.textContent = done;
-        announce(done);
-        return true;
-      } catch (error) {
-        element.classList.add("failed");
-        element.textContent = errorText(error);
-        announce(errorText(error));
-        return false;
-      }
-    },
-  };
-}
 
 function modelSection(settings: Settings, providerChanged: (provider: ProviderId) => void): HTMLElement {
   const { model } = settings;
@@ -130,7 +100,7 @@ function projectSection(): HTMLElement | null {
   return h("section", { class: "settings-section" },
     h("h3", null, "This folder"), h("p", null, h("code", { class: "path" }, label(project.root))),
     h("div", { class: "check" }, trust, h("label", { for: trust.id }, "Trusted"),
-      h("p", { class: "hint-text" }, "Off means restricted mode: no commands, terminal, Git or auto-edit.")),
+      h("p", { class: "hint-text" }, "Off means restricted mode: no commands, terminal, Git, MCP servers or auto-edit.")),
     h("form", { onsubmit: (event) => {
       event.preventDefault();
       void rules.run(async () => {
@@ -138,7 +108,7 @@ function projectSection(): HTMLElement | null {
         store.set({ project: next });
       }, "Rules saved.");
     } },
-      h("p", { class: "hint-text" }, "Command rules, one per line. ", h("code", null, "npm test"), " matches exactly that; ", h("code", null, "npm run *"), " matches anything that starts with it. Deny wins over allow."),
+      h("p", { class: "hint-text" }, "Rules, one per line. ", h("code", null, "npm test"), " matches exactly that; ", h("code", null, "npm run *"), " matches anything that starts with it. For MCP tools, write ", h("code", null, "mcp:server/tool"), " or ", h("code", null, "mcp:server/*"), " for all of a server\u2019s tools. Deny wins over allow."),
       h("div", { class: "columns" }, field("Run without asking", allow), field("Never run", deny)),
       h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save rules"), rules.element)));
 }
@@ -155,5 +125,5 @@ export function openSettings(): void {
   if (!settings || document.querySelector(".settings")) return;
   const key = keySection();
   const model = modelSection(settings, key.show);
-  openDialog({ title: "Settings", class: "settings", body: [model, key.element, projectSection(), looksSection()] });
+  openDialog({ title: "Settings", class: "settings", body: [model, key.element, mcpSection(), projectSection(), looksSection()], onClose: closeMcpSection });
 }

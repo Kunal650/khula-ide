@@ -1,4 +1,4 @@
-/** Cards that ask before the agent changes a file, runs a command or starts a plan. */
+/** Cards that ask before the agent changes a file, runs a command, uses an MCP tool or starts a plan. */
 import type { DiffHunk, PermissionReply, PermissionRequest } from "../../shared/protocol.ts";
 import { fill, h, uid } from "../lib/dom.ts";
 import type { Child } from "../lib/dom.ts";
@@ -99,6 +99,26 @@ function commandCard(request: Of<"command">): HTMLElement {
       warnings(request.command),
     ],
     approve: [button("Run once", allow("allow"), true), button("Always allow this command", allow("allow-always"))],
+    denyLabel: "Deny", denyPlaceholder: "What should the agent do instead? (optional)",
+  });
+  return element;
+}
+
+function mcpCard(request: Of<"mcp">): HTMLElement {
+  const allow = (decision: "allow" | "allow-always") => () => void answer(element, request, { decision });
+  const input = JSON.stringify(request.input ?? {}, null, 2);
+  const element = card({
+    request, icon: "send", title: "Use this MCP tool?",
+    body: [
+      h("p", { class: "card-path" }, h("code", null, label(request.tool)), h("span", null, "on the server ", h("code", null, label(request.server)))),
+      request.description
+        ? h("p", { class: "card-reason card-said", tabindex: "0", role: "group", "aria-label": "Description by the server" }, h("span", null, "The server says: "), label(request.description))
+        : h("p", { class: "card-reason" }, "The server does not say what this tool does."),
+      h("p", { class: "card-reason" }, "This input, shown in full, is sent to the server:"),
+      h("pre", { class: "exact command", "aria-label": "Input", tabindex: "0" }, exact(input)),
+      warnings(`${request.tool}\n${input}`),
+    ],
+    approve: [button("Run once", allow("allow"), true), button("Always allow this tool", allow("allow-always"))],
     denyLabel: "Deny", denyPlaceholder: "What should the agent do instead? (optional)",
   });
   return element;
@@ -217,6 +237,7 @@ export function permissionCard(request: PermissionRequest): HTMLElement {
   switch (request.kind) {
     case "command": return commandCard(request);
     case "plan": return planCard(request);
+    case "mcp": return mcpCard(request);
     case "edit": return editCard(request);
   }
 }

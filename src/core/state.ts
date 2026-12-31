@@ -2,8 +2,8 @@ import { chmod, mkdir, readFile, realpath, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { APP_ID, APP_NAME, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
-import { modelConfigSchema, rulesSchema } from "./schemas.ts";
+import { APP_ID, APP_NAME, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
+import { mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
 import { writeAtomic } from "./workspace/atomic.ts";
 import { errnoOf } from "./workspace/errors.ts";
 
@@ -24,6 +24,7 @@ export interface ProjectRecord {
 
 const settingsSchema = z.object({ model: modelConfigSchema });
 const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rules: rulesSchema }));
+const serversSchema = z.array(mcpServerSchema);
 
 /**
  * What Khula remembers, in the user's data folder and never in a project: a
@@ -33,6 +34,7 @@ export class StateStore {
   readonly dataDir: string;
   #model: ModelConfig = DEFAULT_MODEL;
   #projects = new Map<string, ProjectRecord>();
+  #mcpServers: McpServerConfig[] = [];
   #queue: Promise<unknown> = Promise.resolve();
 
   private constructor(dataDir: string) {
@@ -45,6 +47,7 @@ export class StateStore {
     const store = new StateStore(await realpath(dir));
     store.#model = (await store.#load("settings.json", settingsSchema))?.model ?? DEFAULT_MODEL;
     await store.#loadProjects();
+    store.#mcpServers = await store.#load("mcp.json", serversSchema) ?? [];
     return store;
   }
 
@@ -70,6 +73,19 @@ export class StateStore {
       const next = new Map(this.#projects).set(root, change(this.project(root)));
       await this.#save("projects.json", Object.fromEntries(next));
       this.#projects = next;
+    });
+  }
+
+  /** The MCP servers the user added, without their secrets. */
+  get mcpServers(): readonly McpServerConfig[] {
+    return this.#mcpServers;
+  }
+
+  updateMcpServers(change: (servers: McpServerConfig[]) => McpServerConfig[]): Promise<void> {
+    return this.#inTurn(async () => {
+      const next = change(await this.#load("mcp.json", serversSchema) ?? []);
+      await this.#save("mcp.json", next);
+      this.#mcpServers = next;
     });
   }
 

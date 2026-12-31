@@ -4,6 +4,9 @@
  * Deny rules are a guard rail, not a sandbox: they look at the text of the
  * command, so a script that a command starts can still do anything. They err
  * on the side of refusing. Allow rules err on the side of asking.
+ *
+ * Rules that start with "mcp:" are about MCP tools and nothing else, and the
+ * tools of MCP servers are covered by no other rule.
  */
 import type { PermissionRules } from "../../shared/protocol.ts";
 
@@ -24,22 +27,25 @@ function hasMeta(command: string): boolean {
   return META.test(command);
 }
 
+const isMcpRule = (rule: string): boolean => /^\s*mcp:/i.test(rule);
+
 /** Whether "always allow" may store this command as an exact rule. */
 export function canSaveAsRule(command: string): boolean {
   const text = command.trim();
   // A trailing "*" would turn the exact command into a prefix rule.
-  return text !== "" && !hasMeta(text) && !text.endsWith("*");
+  // A command such as "mcp:x/y" would become a rule about an MCP tool.
+  return text !== "" && !hasMeta(text) && !text.endsWith("*") && !isMcpRule(text);
 }
 
 export function isAllowed(command: string, rules: PermissionRules): boolean {
   const text = command.trim();
   if (!text || hasMeta(text)) return false;
-  return rules.allow.some((rule) => matches(text, rule.trim()));
+  return rules.allow.some((rule) => !isMcpRule(rule) && matches(text, rule.trim()));
 }
 
 /** The deny rule that covers this command, if any. */
 export function deniedBy(command: string, rules: PermissionRules): string | undefined {
-  const active = rules.deny.filter((rule) => rule.trim());
+  const active = rules.deny.filter((rule) => rule.trim() && !isMcpRule(rule));
   if (active.length === 0) return undefined;
   const forms = [...commandForms(command)].map((form) => form.toLowerCase());
   return active.find((rule) => {
@@ -103,4 +109,33 @@ function unquote(word: string): string {
 
 function baseName(word: string): string {
   return word.replace(/^.*[\\/]/, "").replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+}
+
+// ------------------------------------------------------------------- MCP tools
+
+/**
+ * The allow rule for exactly this tool, or null if there can be none. Names
+ * come from the server: a tool called "*" would allow all of its tools, and
+ * one with a line break would become two rules when the list is edited.
+ */
+export function mcpRule(server: string, tool: string): string | null {
+  return /^[a-z0-9_-]+$/.test(server) && /^[A-Za-z0-9_./-]{1,128}$/.test(tool) ? `mcp:${server}/${tool}` : null;
+}
+
+/** Only "mcp:server/tool", letter by letter, and "mcp:server/*". */
+export function isMcpAllowed(server: string, tool: string, rules: PermissionRules): boolean {
+  return rules.allow.some((rule) => {
+    const pattern = rule.trim();
+    return pattern === `mcp:${server}/*` || (pattern === mcpRule(server, tool));
+  });
+}
+
+/** The deny rule that covers this tool, if any. Also takes "mcp:server", "mcp:*" and "mcp:server/get*". */
+export function mcpDeniedBy(server: string, tool: string, rules: PermissionRules): string | undefined {
+  const name = squeeze(`mcp:${server}/${tool}`).toLowerCase();
+  return rules.deny.filter(isMcpRule).find((rule) => {
+    const pattern = squeeze(rule).toLowerCase().replace(/^mcp:\s*/, "mcp:");
+    return matches(name, pattern) || pattern === `mcp:${server}` || pattern === "mcp:*/*" || pattern === "mcp:" ||
+      (pattern.startsWith("mcp:*/") && matches(name, `mcp:${server}/${pattern.slice(6)}`));
+  });
 }

@@ -68,6 +68,9 @@ export function toolSpecs(withPlan: boolean): ToolSpec[] {
 }
 
 export function parseTool(name: string, input: unknown): ToolInput {
+  if (name.startsWith("mcp__")) {
+    throw new CoreError("bad-request", `The tool "${name}" is not available now: its MCP server is not connected, or was changed or removed.`);
+  }
   if (!Object.hasOwn(SCHEMAS, name)) {
     throw new CoreError("bad-request", `There is no tool "${name}". Tools: ${Object.keys(SCHEMAS).join(", ")}.`);
   }

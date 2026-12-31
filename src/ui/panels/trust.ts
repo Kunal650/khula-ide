@@ -16,7 +16,7 @@ export function openTrustPrompt(): void {
     h("p", null, "Code can run programs on your computer through build scripts, Git settings and agent commands. If you did not write it, or do not know who did, look around in restricted mode first."),
     h("dl", { class: "trust-list" },
       h("dt", null, "Restricted mode"),
-      h("dd", null, "You can read and edit files, and the agent can suggest edits you approve one by one. Commands, the terminal, Git and auto-edit are off."),
+      h("dd", null, "You can read and edit files, and the agent can suggest edits you approve one by one. Commands, the terminal, Git, auto-edit, MCP servers and language support are off."),
       h("dt", null, "Trusted"),
       h("dd", null, "Everything works. The agent still asks before each command unless you allow it by rule.")),
   ], [

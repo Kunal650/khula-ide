@@ -9,22 +9,28 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 
 - **Unasked changes.** Edits and commands wait for approval by default. Rules and
   trust are kept in your user folder, so a project cannot grant itself anything.
-- **Unfamiliar projects.** Until you trust a folder, commands, terminals, Git and
-  auto-edit are off. Git is included because a repository's own configuration can
+- **Unfamiliar projects.** Until you trust a folder, commands, terminals, Git,
+  language servers, MCP servers and auto-edit are off. Git is included because a repository's own configuration can
   run programs.
 - **Files outside the project.** The agent's file tools reject paths and links that
   leave the folder, and never write to `.git` or `.khula`.
+- **MCP servers.** Only you can add one; a project cannot. Every tool call shows its full
+  input and waits for approval, unless you always allow that tool. Secrets are tied to
+  the exact command or address you entered them for.
 - **Hidden text.** Invisible and direction-changing characters are shown in
   commands and diffs.
 - **Other websites.** The local server listens on 127.0.0.1 only, checks the Host
   and Origin of requests, and needs a random token that changes at every start.
-- **Leaked keys.** Keys are not sent to the window, written to logs or sessions, or
-  passed to commands and terminals.
+- **Leaked keys.** Keys and MCP secrets are not sent to the window, written to logs or sessions, or
+  passed to commands and terminals. Each MCP server gets only its own.
 
 ## What it does not protect against
 
 - **An approved command can do anything you can.** There is no sandbox. It can read
   or change files outside the project, and undo does not reverse it.
+- **A local MCP server is a program that runs as you.** Khula controls when its tools are
+  used, not what the program does. The same goes for what a remote server does with
+  the input it gets.
 - **Deny rules match text.** They catch many disguises, but a script or a variable can
   still hide a command. Use them as a guard rail, not as a wall.
 - **Keys in environment variables.** On Linux, a command running as you can read the

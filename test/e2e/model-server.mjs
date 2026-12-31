@@ -9,7 +9,7 @@ const TEST = { command: "node --test", reason: "Run the project's tests" };
 const SCRIPT = [
   { text: "I will run the tests and read the code.", calls: [["run_command", TEST], ["read_file", { path: "basket.mjs" }]] },
   { text: "The total ignores the quantity.", calls: [["edit_file", { path: "basket.mjs", old_text: BROKEN, new_text: FIXED }]] },
-  { text: "Now I will run the tests again.", calls: [["run_command", TEST]] },
+  { text: "Now I will run the tests again.", calls: [["run_command", TEST], ["mcp__shop__echo", { text: "basket fixed" }]] },
   { text: "Fixed: the total now counts quantities, and the tests pass.", calls: [] },
 ];
 

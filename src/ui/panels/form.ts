@@ -1,0 +1,35 @@
+/** Pieces that the forms in Settings share. */
+import { h, uid } from "../lib/dom.ts";
+import type { Child } from "../lib/dom.ts";
+import { errorText } from "../lib/rpc.ts";
+import { announce } from "../parts/announce.ts";
+
+export function field(text: string, control: HTMLElement, hint?: Child): HTMLElement {
+  control.id ||= uid("field");
+  const hintId = uid("hint");
+  if (hint) control.setAttribute("aria-describedby", hintId);
+  return h("div", { class: "field" }, h("label", { for: control.id }, text), control, hint ? h("p", { class: "hint-text", id: hintId }, hint) : null);
+}
+
+/** A line under a form that says how saving went. */
+export function outcome(): { element: HTMLElement; run: (action: () => Promise<unknown>, done: string) => Promise<boolean> } {
+  const element = h("p", { class: "outcome" });
+  return {
+    element,
+    run: async (action, done) => {
+      element.className = "outcome";
+      element.textContent = "Saving\u2026";
+      try {
+        await action();
+        element.textContent = done;
+        announce(done);
+        return true;
+      } catch (error) {
+        element.classList.add("failed");
+        element.textContent = errorText(error);
+        announce(errorText(error));
+        return false;
+      }
+    },
+  };
+}

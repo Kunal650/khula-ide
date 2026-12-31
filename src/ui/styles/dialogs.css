@@ -78,3 +78,24 @@ dialog::backdrop { background: rgb(10 14 11 / 50%); }
   .welcome-inner { grid-template-columns: minmax(0, 1fr); gap: 20px; }
   .status-side:last-child .status-plain { display: none; }
 }
+
+/* MCP servers */
+.mcp-list { display: grid; gap: 10px; }
+.mcp-list:empty { display: none; }
+.mcp-server { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
+.mcp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.mcp-head strong { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.mcp-state::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: 6px; border-radius: 50%; border: 1px solid var(--control-line); }
+.mcp-ready .mcp-state::before { background: var(--added); border-color: var(--added); }
+.mcp-connecting .mcp-state::before { background: var(--clay); border-color: var(--clay); }
+.mcp-failed .mcp-state::before { background: var(--danger); border-color: var(--danger); }
+.mcp-on { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; }
+.mcp-server p { overflow-wrap: anywhere; }
+.mcp-tools { display: grid; gap: 6px; max-height: 260px; overflow: auto; padding: 6px 0 2px 14px; overflow-wrap: anywhere; }
+.mcp-tools code { color: var(--ink); }
+.mcp-form { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--control-line); border-radius: var(--radius); }
+.mcp-form h4 { font-size: 13px; font-weight: 600; color: var(--ink); }
+.field-title { font-weight: 500; color: var(--ink); }
+.secret-rows { display: grid; gap: 6px; }
+.secret-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 6px; align-items: center; }
+.settings-section input[readonly] { background: transparent; }

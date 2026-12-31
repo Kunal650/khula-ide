@@ -7,24 +7,33 @@ You describe a task. The agent reads your code, proposes edits, runs commands
 and checks its work. Nothing changes until you approve it, everything it sends
 or does is in a log you can read, and one button undoes all of its edits.
 
-> **Status: early alpha (0.1).** It works end to end in our tests, on Linux.
-> The tests use a scripted stand-in for the model, so runs with real models,
-> and macOS and Windows, still need people to try them. See
+> **Status: early alpha (0.2).** It works end to end in our tests. The tests use a
+> scripted stand-in for the model, so runs with real models still need people to
+> try them. See
 > [what is tested](docs/TRANSPARENCY.md#what-has-and-has-not-been-tested).
 
 ## What it does
 
 - **Editor**: tabs, file tree, quick open, project search, Git staging and commits, terminals
+- **Language support**: errors, completion, hover help, go to definition and find references for TypeScript, JavaScript and Python
 - **Agent**: streams its answer, reads, searches, edits files, runs commands, and can be stopped at any time
 - **Three modes**: *Ask* before every change (the default), *Plan* first, or *Auto-edit*
 - **Review**: accept or reject each change in an edit separately, with hidden characters made visible
+- **MCP tools**: connect local or remote MCP servers; the agent asks before it uses a tool
 - **Undo**: restores every file the agent edited (not the side effects of commands)
 - **Your model**: Claude with your own key, or any OpenAI-compatible server, including local ones such as Ollama and LM Studio
 - **Activity log**: what was sent to which server, every decision, exportable as JSON
 - **Restricted mode**: a folder you have not trusted cannot run anything
 - **No telemetry**, no account, no server of ours
 
-## Start
+## Install
+
+Installers for Windows, macOS and Linux are on the
+[releases page](https://github.com/Kunal650/khula-ide/releases) once a version is
+published. They are not signed yet, so Windows and macOS warn before they open
+them. `SHA256SUMS.txt` lists their checksums.
+
+## Run from source
 
 You need [Node.js](https://nodejs.org) 22.18 or later and Git. On Linux you also
 need a C++ toolchain and Python (`build-essential python3`), because the terminal
@@ -55,10 +64,10 @@ Put instructions for the agent in an `AGENTS.md` file at the root of your projec
 
 ## Not there yet
 
-- Language servers: only syntax errors in TypeScript and JavaScript, and no go to definition across files
-- MCP servers, the Agent Client Protocol, hooks and subagents
+- Rename across files, and languages other than TypeScript, JavaScript and Python
+- Sign-in (OAuth) for remote MCP servers, the Agent Client Protocol, hooks and subagents
 - Extensions
-- Ready-made installers
+- Signed installers and automatic updates
 
 These follow the [roadmap](docs/ROADMAP.md).
 

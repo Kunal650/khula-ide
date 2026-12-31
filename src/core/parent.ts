@@ -1,5 +1,4 @@
-import type { ProviderId } from "../shared/protocol.ts";
-import type { PersistKey, StoredKeys } from "./secrets.ts";
+import type { PersistKey, SecretId, StoredKeys } from "./secrets.ts";
 
 /** Messages between the desktop app's main process and the core it starts. */
 export type ToCore =
@@ -16,7 +15,7 @@ export type ToCore =
   | { type: "shutdown" };
 export type FromCore =
   | { type: "ready"; origin: string; port: number; token: string; url: string }
-  | { type: "save-key"; request: number; provider: ProviderId; key: string }
+  | { type: "save-key"; request: number; id: SecretId; value: string }
   | { type: "project"; root: string };
 
 /** The part of Electron's process.parentPort that is used here. */
@@ -53,10 +52,10 @@ export class ParentLink {
     this.#port.postMessage(message);
   }
 
-  readonly saveKey: PersistKey = (provider, key) => new Promise((resolve) => {
+  readonly saveKey: PersistKey = (id, value) => new Promise((resolve) => {
     const request = ++this.#requests;
     this.#waiting.set(request, resolve);
-    this.send({ type: "save-key", request, provider, key });
+    this.send({ type: "save-key", request, id, value });
   });
 }
 

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach } from "vitest";
 import { createAgentService, type AgentServiceOptions } from "../../src/core/agent/index.ts";
-import type { AgentDeps, Workspace } from "../../src/core/interfaces.ts";
+import type { AgentDeps, McpTool, Workspace } from "../../src/core/interfaces.ts";
 import type {
   Message, ModelProvider, ModelRequest, ModelResponse, ToolCall, ToolResult,
 } from "../../src/core/providers/types.ts";
@@ -92,12 +92,13 @@ export function calls(...toolCalls: ToolCall[]): Partial<ModelResponse> {
 /** Plays a script. A copy of every request is kept for the test to check. */
 export class FakeProvider implements ModelProvider {
   readonly endpoint = "http://fake.test/v1";
-  readonly requests: { system: string; messages: Message[]; tools: string[] }[] = [];
+  readonly requests: { system: string; messages: Message[]; tools: string[]; specs: ModelRequest["tools"] }[] = [];
   readonly steps: Step[] = [];
 
   async stream(request: ModelRequest): Promise<ModelResponse> {
     this.requests.push({
       system: request.system, messages: structuredClone(request.messages), tools: request.tools.map((t) => t.name),
+      specs: structuredClone(request.tools),
     });
     const step = this.steps.shift() ?? { text: "Done." };
     const result = typeof step === "function" ? await step(request) : step;
@@ -125,6 +126,12 @@ export interface Harness {
   project: ProjectInfo;
   model: ModelConfig;
   keys: Record<string, string>;
+  /** Stands in for the MCP servers. `calls` is what they received. */
+  mcp: {
+    tools: McpTool[];
+    calls: { server: string; tool: string; input: unknown }[];
+    answer: (signal: AbortSignal) => Promise<{ text: string; isError: boolean }>;
+  };
   provider: FakeProvider;
   service: ReturnType<typeof createAgentService>;
   events: { event: EventName; data: any }[];
@@ -165,6 +172,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     project: { root, name: "project", trusted: options.trusted ?? true, instructionsFile: null, rules: { allow: [], deny: [] } },
     model: { provider: "openai-compatible", model: "fake-model", baseUrl: "http://fake.test/v1" },
     keys: {},
+    mcp: { tools: [], calls: [], answer: async () => ({ text: "server says hi", isError: false }) },
     provider,
     events: [],
   } as unknown as Harness;
@@ -176,6 +184,13 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     getProject: () => h.project,
     getWorkspace: () => workspace,
     addAllowRule: async (pattern) => void h.project.rules.allow.push(pattern),
+    mcp: {
+      tools: () => (h.project.trusted ? h.mcp.tools : []),
+      call: (server, tool, input, signal) => {
+        h.mcp.calls.push({ server, tool, input });
+        return h.mcp.answer(signal);
+      },
+    },
     childEnv: () => ({ PATH: process.env.PATH, KHULA_TEST: "yes" }),
   };
   h.restart = () => {

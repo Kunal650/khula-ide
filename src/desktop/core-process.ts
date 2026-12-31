@@ -47,7 +47,7 @@ export class CoreProcess {
         } else if (message.type === "project") {
           this.#folder = message.root;
         } else {
-          void this.#keys.save(message.provider, message.key).then((persisted) =>
+          void this.#keys.save(message.id, message.value).then((persisted) =>
             this.#send({ type: "key-saved", request: message.request, persisted }));
         }
       });

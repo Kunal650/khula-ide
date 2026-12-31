@@ -5,17 +5,21 @@ import { guards } from "../app.ts";
 import { fill, h, rovingKeys } from "../lib/dom.ts";
 import { icon, mark } from "../lib/icons.ts";
 import type { IconName } from "../lib/icons.ts";
+import { follow } from "../lib/language.ts";
 import { errorCode, errorText, rpc } from "../lib/rpc.ts";
 import { load, save } from "../lib/storage.ts";
 import { label } from "../lib/visible.ts";
-import { keysFor, runCommand } from "../commands.ts";
+import { keysFor, register, runCommand } from "../commands.ts";
 import { choose } from "../parts/dialog.ts";
 import { toast, toastError } from "../parts/toast.ts";
 import { filesChanged, projectSwitched, reconnected, store } from "../state.ts";
 
 type Lib = typeof import("../lib/monaco.ts");
 let libLoading: Promise<Lib> | undefined;
-const loadLib = (): Promise<Lib> => (libLoading ??= import("../lib/monaco.ts"));
+const loadLib = (): Promise<Lib> => (libLoading ??= import("../lib/monaco.ts").then((lib) => {
+  lib.openPlacesWith(openFile);
+  return lib;
+}));
 
 interface FileTab {
   kind: "file";
@@ -109,7 +113,7 @@ async function readTab(path: string): Promise<FileTab | undefined> {
       kind: "file", id: `file:${file.path}`, path: file.path, model, view: null, version: file.version,
       savedAlternative: model.getAlternativeVersionId(), dirty: false, saving: false,
     };
-    trackDirty(tab);
+    watchModel(tab);
     tabs.push(tab);
     return tab;
   } catch (error) {
@@ -118,8 +122,9 @@ async function readTab(path: string): Promise<FileTab | undefined> {
   }
 }
 
-function trackDirty(tab: FileTab): void {
+function watchModel(tab: FileTab): void {
   tab.model.onDidChangeContent(() => updateDirty(tab));
+  follow(tab.path, tab.model);
 }
 
 function updateDirty(tab: FileTab): void {
@@ -502,7 +507,7 @@ export async function fileRenamed(from: string, to: string): Promise<void> {
     const { dirty } = tab;
     tab.model = monaco.editor.createModel(text(old), undefined, uri);
     tab.savedAlternative = dirty ? -1 : tab.model.getAlternativeVersionId();
-    trackDirty(tab);
+    watchModel(tab);
     if (active === tab) codeEditor?.setModel(tab.model);
     old.dispose();
   }
@@ -555,7 +560,20 @@ export function focusEditor(): void {
   else (body.querySelector<HTMLElement>(".view-host:not([hidden]) :is(button, input, [tabindex])"))?.focus();
 }
 
+/** Runs one of Monaco's actions at the cursor, also when the editor does not have the focus. */
+function atCursor(action: string): void {
+  codeEditor?.focus();
+  codeEditor?.trigger("khula", action, null);
+}
+
 export function editorPanel(): HTMLElement {
+  const enabled = hasActiveFile;
+  register(
+    { id: "definition", title: "Go to definition", keys: "F12", enabled, run: () => atCursor("editor.action.revealDefinition") },
+    { id: "references", title: "Find all references", keys: "Shift+F12", enabled, run: () => atCursor("editor.action.goToReferences") },
+    { id: "next-problem", title: "Go to the next problem", keys: "F8", enabled, run: () => atCursor("editor.action.marker.nextInFiles") },
+    { id: "previous-problem", title: "Go to the previous problem", keys: "Shift+F8", enabled, run: () => atCursor("editor.action.marker.prevInFiles") },
+  );
   rovingKeys(strip, "[role=tab]", "horizontal");
   filesChanged.on(onFilesChanged);
   reconnected.on(() => onFilesChanged([""]));

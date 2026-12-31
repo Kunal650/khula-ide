@@ -7,9 +7,9 @@
  * Desktop needs a display (xvfb-run on a server). KHULA_SHOTS keeps screenshots.
  */
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,6 +21,7 @@ const shots = process.env.KHULA_SHOTS;
 if (shots) mkdirSync(shots, { recursive: true });
 /** Chromium refuses its own sandbox when run as root, as in many containers. */
 const flags = process.getuid?.() === 0 ? ["--no-sandbox"] : [];
+const browser = process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: "chrome" };
 const SECRET = "sk-e2e-must-never-leave-the-core";
 
 async function until(check, what, ms = 15_000) {
@@ -37,10 +38,10 @@ const launch = {
     let output = "";
     core.stdout.on("data", (data) => (output += data));
     await until(() => /http:\S+/.test(output), "the core prints its address");
-    const browser = await chromium.launch({ executablePath: process.env.CHROME ?? "/usr/bin/google-chrome", args: flags });
-    const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+    const chrome = await chromium.launch({ ...browser, args: flags });
+    const page = await chrome.newPage({ viewport: { width: 1360, height: 860 } });
     await page.goto(output.match(/http:\S+/)[0]);
-    return { page, close: async () => { await browser.close(); core.kill(); } };
+    return { page, close: async () => { await chrome.close(); core.kill(); } };
   },
   async desktop(project, env) {
     const app = await _electron.launch(process.env.KHULA_APP
@@ -60,10 +61,16 @@ async function run(target) {
   await writeFile(path.join(project, "basket.test.mjs"),
     'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { total } from "./basket.mjs";\ntest("counts quantities", () => assert.equal(total([{ price: 2, quantity: 3 }]), 6));\n');
   await writeFile(path.join(project, "AGENTS.md"), "Always be kind to baskets.\n");
+  await writeFile(path.join(project, "typed.ts"), 'import { total } from "./basket.mjs";\nconst text: string = 5;\nexport { text, total };\n');
+  await writeFile(path.join(project, "typed.py"), 'text: str = 5\n');
   execFileSync("git", ["init", "-q"], { cwd: project });
   const model = await startModel();
   await writeFile(path.join(data, "settings.json"),
     JSON.stringify({ model: { provider: "openai-compatible", model: "scripted", baseUrl: model.baseUrl } }));
+
+  await writeFile(path.join(data, "mcp.json"), JSON.stringify([
+    { name: "shop", enabled: true, secretNames: [], transport: "stdio", command: process.execPath, args: [path.join(root, "test/mcp/stdio-server.mjs")] },
+  ]));
 
   const env = { ...process.env, KHULA_DATA_DIR: data, XDG_CONFIG_HOME: path.join(dir, "config"), ANTHROPIC_API_KEY: SECRET };
   delete env.NODE_TEST_CONTEXT;
@@ -91,7 +98,13 @@ async function run(target) {
     await shoot("edit");
     await card("Change this file?").getByRole("button", { name: /^Accept/ }).first().click();
 
-    // The second test run is covered by "always allow".
+    // The second test run is covered by "always allow". The MCP tool is not.
+    await page.getByRole("log").getByText("Now I will run the tests again.").waitFor();
+    const tool = page.getByRole("region").filter({ has: page.getByRole("button", { name: /^Always allow this tool/ }) }).last();
+    await tool.getByText("basket fixed").first().waitFor();
+    await shoot("mcp");
+    await tool.getByRole("button", { name: "Run once" }).click();
+
     await page.getByRole("log").getByText("Fixed: the total now counts quantities").waitFor();
     assert.equal(await readFile(file, "utf8"), `${FIXED}\n`);
     await shoot("done");
@@ -101,8 +114,18 @@ async function run(target) {
     assert.match(JSON.stringify(model.requests[0].messages), /Always be kind to baskets/);
     const outputs = model.requests[3].messages.filter((message) => message.role === "tool").map((message) => message.content);
     assert.match(outputs[0], /fail 1[\s\S]*Exit code 1/);
-    assert.match(outputs.at(-1), /pass 1[\s\S]*Exit code 0/);
+    assert.match(outputs.at(-1), /basket fixed/);
+    assert.match(outputs.at(-2), /pass 1[\s\S]*Exit code 0/);
     assert.ok(!JSON.stringify(model.requests).includes(SECRET));
+
+    // Both real language servers find the mistake in their file.
+    for (const [name, language] of [["typed.ts", "TypeScript"], ["typed.py", "Python"]]) {
+      await page.getByRole("treeitem", { name, exact: true }).click();
+      await page.getByRole("tab", { name, exact: true }).waitFor();
+      await page.getByTitle(new RegExp(`${language}.* support is on`)).waitFor({ timeout: 40_000 });
+      await page.locator(".code-host:visible .squiggly-error").first().waitFor({ timeout: 40_000 });
+    }
+    await shoot("languages");
 
     await page.getByText("Agent changed 1 file").click();
     await page.getByRole("button", { name: "Undo all agent edits" }).click();
@@ -122,9 +145,12 @@ async function run(target) {
     await app.close();
     model.close();
   }
-  const search = spawnSync("grep", ["-rlF", "-e", SECRET, data, project], { encoding: "utf8" });
-  assert.equal(search.status, 1, `the key must not be written anywhere: ${search.stdout}${search.stderr}`);
-  await rm(dir, { recursive: true, force: true });
+  for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || entry.parentPath.startsWith(path.join(dir, "config"))) continue;
+    const name = path.join(entry.parentPath, entry.name);
+    assert.ok(!(await readFile(name)).includes(SECRET), `the key must not be written anywhere: ${name}`);
+  }
+  await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
 const targets = process.argv[2] ? [process.argv[2]] : ["browser", "desktop"];

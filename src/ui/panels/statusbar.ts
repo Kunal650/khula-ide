@@ -1,14 +1,18 @@
 /** The line at the bottom: where you are, which model, what it costs. */
 import { refreshGit } from "../app.ts";
-import { runCommand } from "../commands.ts";
-import { fill, h } from "../lib/dom.ts";
+import { register, runCommand } from "../commands.ts";
+import { debounce, fill, h } from "../lib/dom.ts";
 import type { Child } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
+import { languages, problems, SERVER_NAMES } from "../lib/language.ts";
 import { rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { announce, announceUrgent } from "../parts/announce.ts";
 import { currentMode, store } from "../state.ts";
+import { openPicker } from "../parts/picker.ts";
+import type { PickerItem } from "../parts/picker.ts";
 import { focusModes, MODES } from "./composer.ts";
+import { activePath, openFile } from "./editor.ts";
 import { openSettings } from "./settings.ts";
 import { openTrustPrompt } from "./trust.ts";
 
@@ -18,7 +22,67 @@ const full = new Intl.NumberFormat("en");
 const item = (name: string, run: () => void, ...content: Child[]): HTMLElement =>
   h("button", { type: "button", class: "status-item", title: name, onclick: run }, content);
 
+const plural = (count: number, one: string): string => `${count} ${one}${count === 1 ? "" : "s"}`;
+const count = (severity: string, path?: string): number =>
+  problems(null).filter((item) => item.severity === severity && (path === undefined || item.path === path)).length;
+
+const MAX_LISTED = 200;
+const KIND_NAMES = { error: "Error", warning: "Warning", info: "Note", hint: "Hint" };
+
+function findProblems(query: string): PickerItem[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const troubles = words.length ? [] : Object.values(languages.state.servers).flatMap((status): PickerItem[] =>
+    (status.message ? [{ content: [h("span", null, `${SERVER_NAMES[status.server]} support`), h("small", null, label(status.message))], run: () => {} }] : []));
+  return [...troubles, ...problems(activePath())
+    .map((item) => ({ item, text: `${KIND_NAMES[item.severity]}: ${item.message.split("\n")[0]}` }))
+    .filter(({ item, text }) => words.every((word) => `${text} ${item.path}`.toLowerCase().includes(word)))
+    .slice(0, MAX_LISTED)
+    .map(({ item, text }) => ({
+      content: [h("span", null, label(text)), h("small", null, label(`${item.path}:${item.range.start.line}`))],
+      run: () => void openFile(item.path, item.range.start),
+    }))];
+}
+
+const listProblems = (): void => openPicker({
+  label: "Problems in open files", placeholder: "Filter by text or file", empty: "No problems found.", find: findProblems,
+});
+
+/** Shown once a language server has something to do. */
+function problemsItem(): HTMLElement {
+  const slot = h("div", { class: "status-side" });
+  languages.watch((s) => [s.servers, s.diagnostics], (servers, _diagnostics) => {
+    const busy = Object.values(servers).filter((status) => status.state !== "off");
+    if (!busy.length) return fill(slot);
+    const [errors, warnings] = [count("error"), count("warning")];
+    const found = [errors ? plural(errors, "error") : "", warnings ? plural(warnings, "warning") : ""].filter(Boolean).join(", ") || "No problems";
+    const state = busy.flatMap(({ server, state }) =>
+      (state === "starting" ? [`${SERVER_NAMES[server]} starting\u2026`] : state === "failed" ? [`${SERVER_NAMES[server]} support stopped`] : [])).join(", ");
+    const ready = busy.filter((status) => status.state === "ready").map((status) => SERVER_NAMES[status.server]).join(" and ");
+    const box = item(`List the problems in open files${ready ? `. ${ready} support is on` : ""}`, listProblems,
+      icon(errors || warnings ? "warn" : "check", 14), found, state ? h("span", { class: "cost" }, state) : null);
+    // Filling the slot must not take the focus away from someone who is on it.
+    const focused = slot.contains(document.activeElement);
+    fill(slot, box);
+    if (focused) box.focus();
+  });
+
+  // Not at every change while someone types: when it has settled, and is different.
+  let told = "";
+  languages.watch((s) => [s.diagnostics], debounce(1_500, () => {
+    const path = activePath();
+    if (!path) return;
+    const errors = count("error", path);
+    const before = told;
+    told = `${path}:${errors}`;
+    if (told === before || (!errors && !before.startsWith(`${path}:`))) return;
+    announce(errors ? `${plural(errors, "error")} in ${path}. F8 goes to the next one.` : `No more errors in ${path}.`);
+  }));
+  return slot;
+}
+
 export function statusBar(): HTMLElement {
+  register({ id: "problems", title: "List problems in open files", keys: "Mod+Shift+M", enabled: () => store.state.project?.trusted ?? false, run: listProblems });
+  const problemsSlot = problemsItem();
   const left = h("div", { class: "status-side" });
   const right = h("div", { class: "status-side" });
   store.watch((s) => [s.project, s.git], (project, git) => {
@@ -28,7 +92,8 @@ export function statusBar(): HTMLElement {
       project.trusted ? null : h("button", { type: "button", class: "status-item status-restricted", title: "Commands, terminal, Git and auto-edit are off", onclick: openTrustPrompt }, icon("lock", 13), "Restricted mode"),
       git?.isRepo ? item(`${git.files.length} changed files`, () => { void refreshGit(); runCommand("show-git"); },
         icon("branch", 14), label(git.branch ?? "no branch"), git.files.length ? h("span", { class: "count" }, git.files.length) : null) : null,
-      item("Show or hide the terminal", () => runCommand("toggle-terminal"), icon("terminal", 14), "Terminal"));
+      item("Show or hide the terminal", () => runCommand("toggle-terminal"), icon("terminal", 14), "Terminal"),
+      problemsSlot);
   });
   store.watch((s) => [s.cursor, s.settings, s.session, s.draftMode], (cursor, settings, session, _draftMode) => {
     const usage = session?.usage;

@@ -31,7 +31,7 @@
 .splitter:focus-visible { outline: none; }
 
 /* Files */
-.tree { flex: 1; overflow: auto; padding: 0 var(--s1) var(--s4) var(--s2); }
+[role="tree"].tree { flex: 1; overflow: auto; padding: 0 var(--s1) var(--s4) var(--s2); }
 .tree-row {
   display: flex; align-items: center; gap: 6px; height: 26px; border-radius: 6px; cursor: pointer;
   padding-inline: calc(6px + var(--depth) * 14px) 6px; user-select: none; color: var(--ink-2);
