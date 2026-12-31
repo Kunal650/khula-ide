@@ -13,11 +13,12 @@ import {
   ProviderError,
   type Message, type ModelResponse, type ProviderFactory, type ToolCall, type ToolResult, type ToolSpec, type UserPart,
 } from "../providers/types.ts";
+import type { WebPage } from "../web/page.ts";
 import { checkFiles, filePartsOf } from "./files.ts";
 import { dropImages, hasImages, keepImages, partsOf, readImage, withImages } from "./images.ts";
 import { checkNow } from "./check.ts";
 import { Processes } from "./processes.ts";
-import { type ActionHost, type Outcome, type Question, describeProcess, editFile, executeCommand, startProcess, readForModel, useMcpTool } from "./actions.ts";
+import { type ActionHost, type Outcome, type Question, describeProcess, editFile, executeCommand, startProcess, readForModel, readWeb, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
 import { continuation, modeNote, note, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
@@ -199,7 +200,7 @@ export class AgentSession {
     this.data.mode = mode;
     if (mode === "plan") {
       for (const { request, settle } of [...this.#pending.values()]) {
-        if (request.kind !== "plan" && request.kind !== "read" && request.kind !== "spending") settle({ decision: "deny", feedback: "I switched to plan mode." });
+        if (request.kind !== "plan" && request.kind !== "read" && request.kind !== "web" && request.kind !== "spending") settle({ decision: "deny", feedback: "I switched to plan mode." });
       }
     }
     await this.save();
@@ -524,6 +525,8 @@ export class AgentSession {
   }
 
   #lastRawKey = "";
+  /** Pages read lately, so that the rest of a long one needs no second visit. */
+  readonly #pages = new Map<string, WebPage>();
   #toldSlow = false;
   #toldNoPrice = false;
 
@@ -761,6 +764,11 @@ export class AgentSession {
         if (this.#mode() === "plan") await this.#switchMode("ask");
         return { status: "done", output: PLAN_OK };
       }
+      case "read_web_page": {
+        const outcome = await abortable(readWeb(this.#host(signal), this.#pages, tool), signal);
+        if (outcome.status === "done") this.data.newCommands.push(`(web page ${this.#redact(tool.input.url)})`);
+        return outcome;
+      }
       case "check_file":
         return checkNow(this.#host(signal), tool.input.path);
       case "read_file": {
@@ -826,7 +834,7 @@ export class AgentSession {
     this.#pending.delete(id);
     this.#emitStatus();
     const what = question.kind === "edit" ? `edit ${question.path}` : question.kind === "command" ? `run ${question.command}`
-      : question.kind === "mcp" ? `use ${question.server}: ${question.tool}` : question.kind === "read" ? `read ${question.path}`
+      : question.kind === "mcp" ? `use ${question.server}: ${question.tool}` : question.kind === "read" ? `read ${question.path}` : question.kind === "web" ? `read ${question.url}`
       : question.kind === "spending" ? `go on past the spending limit, at $${question.spentUsd.toFixed(2)}` : "plan";
     const by = signal.aborted ? "stop" : "person";
     await this.#record("permission", `${reply.decision === "deny" ? "Denied" : "Allowed"} by ${by}: ${what}`, { ...reply, by });

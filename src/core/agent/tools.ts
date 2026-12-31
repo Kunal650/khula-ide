@@ -49,6 +49,11 @@ const SCHEMAS = {
   }),
   stop_process: z.object({ process: z.string().describe("The id that start_process returned") }),
   check_file: z.object({ path: filePath }),
+  read_web_page: z.object({
+    url: z.string().min(1).describe("Full address, starting with https://"),
+    reason: z.string().describe("One short sentence for the person who approves it: what you look for there"),
+    start: z.number().int().min(0).optional().describe("Where to go on in a long page: the number that the last reading gave"),
+  }),
   propose_plan: z.object({
     plan: z.string().min(1).describe("The plan in Markdown: what changes in which files, how it is checked, open questions"),
   }),
@@ -66,6 +71,7 @@ const DESCRIPTIONS: Record<ToolName, string> = {
   read_process: "Read what a process has written since you last read it, and whether it still runs.",
   stop_process: "Stop a process that you started, with everything it started.",
   check_file: "List the errors that the editor's language support finds in one TypeScript, JavaScript or Python file. Runs no command. Useful for the files that use something you changed.",
+  read_web_page: "Read one page on the internet as text, such as the documentation of a library. Asks the person, who sees the address. It cannot sign in, fill in a form, run scripts or reach this computer or its network. Never put anything from the project or the conversation into the address, except public names such as that of a library.",
   propose_plan: "In plan mode, present the plan for approval. If it is approved, editing becomes possible.",
 };
 
@@ -113,6 +119,7 @@ export function toolTitle(name: string, input: unknown): string {
     read_process: `Read the output of ${field("process")}`,
     stop_process: `Stop ${field("process")}`,
     check_file: `Check ${field("path")}`,
+    read_web_page: `Read ${field("url")}`,
     propose_plan: "Propose a plan",
   }[name] ?? `Unknown tool ${name}`;
   const line = title.replace(/\s+/g, " ").trim();

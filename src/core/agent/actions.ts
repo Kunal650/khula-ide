@@ -8,7 +8,9 @@ import {
 } from "../../shared/protocol.ts";
 import { DEFAULT_TIMEOUT_S, runCommand } from "./command.ts";
 import { applyHunks, diffHunks, hunkText, replaceOnce, resolveForWrite } from "./edits.ts";
-import { canSaveAsRule, deniedBy, isAllowed, isMcpAllowed, mcpDeniedBy, mcpRule } from "./rules.ts";
+import { canSaveAsRule, deniedBy, isAllowed, isMcpAllowed, mcpDeniedBy, mcpRule, webDeniedBy, webRule, isWebAllowed } from "./rules.ts";
+import { parseWebUrl } from "../web/address.ts";
+import type { WebPage } from "../web/page.ts";
 import { checkEdit } from "./check.ts";
 import { holdsPrivateKey, isSecretFile } from "../../shared/secret-files.ts";
 import type { Processes, Reading } from "./processes.ts";
@@ -63,6 +65,8 @@ async function permit(host: ActionHost, action: {
   deniedBy(): string | undefined;
   isAllowed(): boolean;
   saveRule(): Promise<void>;
+  /** It only reads, so it is also of use for making a plan. */
+  whilePlanning?: boolean;
 }): Promise<Outcome | null> {
   /** Checked before asking, and again after: rules can change in between. */
   const refusal = async (): Promise<Outcome | null> => {
@@ -71,7 +75,7 @@ async function permit(host: ActionHost, action: {
       ? [`deny rule "${rule}"`, `Refused: the person's rules deny this ${action.noun} (rule: ${rule}). Do not try to get around the rule.`]
       : !host.project().trusted
         ? ["untrusted project", `Refused: a ${action.noun} cannot run because the person has not marked this project as trusted.`]
-        : host.mode() === "plan"
+        : host.mode() === "plan" && !action.whilePlanning
           ? ["plan mode", PLAN_REFUSAL]
           : [];
     if (!by || !text) return null;
@@ -317,6 +321,53 @@ export async function useMcpTool(host: ActionHost, offered: McpTool, input: unkn
   await host.sending(tool, input);
   const { text, isError } = await host.deps.mcp.call(server, name, input, host.signal);
   return { status: isError ? "error" : "done", output: text || "(no output)" };
+}
+
+const PAGE_PART = 30_000;
+const MAX_PAGES = 8;
+
+/** The person sees the whole address: it is what leaves this computer. */
+export async function readWeb(
+  host: ActionHost, pages: Map<string, WebPage>, tool: Extract<ToolInput, { name: "read_web_page" }>,
+): Promise<Outcome> {
+  const url = parseWebUrl(tool.input.url);
+  const start = tool.input.start ?? 0;
+  const known = start > 0 ? pages.get(url.href) : undefined;
+  if (known) return partOf(known, start);
+  const refused = await permit(host, {
+    what: `Read ${url.href}`,
+    noun: "web page",
+    question: () => ({ kind: "web", url: url.href, host: url.host, reason: tool.input.reason }),
+    deniedBy: () => webDeniedBy(url, host.project().rules),
+    isAllowed: () => isWebAllowed(url, host.project().rules),
+    saveRule: () => saveRule(host, url.protocol === "https:" ? webRule(url) : null,
+      "This page was read, but Khula will ask again next time: only sites with https:// can be always allowed."),
+    whilePlanning: true,
+  });
+  if (refused) return refused;
+  if (host.signal.aborted) return denied(STOPPED);
+  const page = await host.deps.readPage(url, {
+    signal: host.signal, mayFollow: (next) => webDeniedBy(next, host.project().rules) === undefined,
+  });
+  if (page.movedTo) return { status: "done", output: `This address leads to another one, which was not opened: ${page.movedTo}\nTo read that, call the tool again with it.` };
+  pages.delete(url.href);
+  pages.set(url.href, page);
+  if (pages.size > MAX_PAGES) pages.delete(pages.keys().next().value!);
+  return partOf(page, start);
+}
+
+function partOf({ url, status, title, text, cut }: WebPage, start: number): Outcome {
+  if (start > 0 && start >= text.length) throw new CoreError("bad-request", `The page has only ${text.length} characters.`);
+  const part = text.slice(start, start + PAGE_PART).toWellFormed();
+  const end = start + PAGE_PART;
+  return {
+    status: status >= 400 ? "error" : "done",
+    output: [
+      `${url}${status >= 300 ? ` answered with status ${status}` : ""}${title ? `\nTitle: ${title}` : ""}`,
+      part || "(The page has no text. It may need scripts, which are not run.)",
+      end < text.length ? `[Cut at character ${end} of ${text.length}. Read on with start ${end}.]` : cut ? "[The page is longer than Khula reads.]" : "",
+    ].filter(Boolean).join("\n\n"),
+  };
 }
 
 /** Null: there is no safe rule for it, and `unsafe` says so. */

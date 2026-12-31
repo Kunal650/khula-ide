@@ -3,6 +3,8 @@ import type {
   Diagnostic, EventName, Events, FileContent, FileEntry, Limits, ModelConfig, ProjectInfo, SearchMatch,
 } from "../shared/protocol.ts";
 
+import type { PageOptions, WebPage } from "./web/page.ts";
+
 export type Emit = <E extends EventName>(event: E, data: Events[E]) => void;
 
 /** File access confined to the project root. Every method rejects paths that
@@ -50,6 +52,8 @@ export interface AgentDeps {
   mcp: McpHub;
   /** Null in untrusted projects, and for files without language support. */
   checkFile(path: string): TypeCheck | null;
+  /** Asks only the server of this address, and refuses those of this computer's own network. */
+  readPage(url: URL, options: PageOptions): Promise<WebPage>;
   /** Environment for child processes: provider keys and the core token removed. */
   childEnv(): NodeJS.ProcessEnv;
 }

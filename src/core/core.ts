@@ -15,6 +15,7 @@ import { makeSample } from "./sample.ts";
 import { paramSchemas } from "./schemas.ts";
 import type { KeyRing } from "./secrets.ts";
 import type { StateStore } from "./state.ts";
+import { readPage } from "./web/page.ts";
 import { NO_REPO, Terminals } from "./workspace/index.ts";
 
 const DAY_MS = 86_400_000;
@@ -71,6 +72,7 @@ export class Core {
       },
       mcp: this.#mcp,
       checkFile: (path) => (this.#project?.trusted ? this.#language?.check(path) ?? null : null),
+      readPage,
       childEnv,
     });
     void this.#deleteOld();

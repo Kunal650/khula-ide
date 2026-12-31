@@ -159,7 +159,7 @@ function put(item: TranscriptItem): void {
   speakFinished(!store.state.session?.running);
 }
 
-const REQUEST_NAMES = { edit: "a file change", command: "a command", plan: "a plan", mcp: "the use of an MCP tool", read: "a file that may hold passwords", spending: "spending more than your limit" } as const;
+const REQUEST_NAMES = { edit: "a file change", command: "a command", plan: "a plan", mcp: "the use of an MCP tool", read: "a file that may hold passwords", web: "reading a web page", spending: "spending more than your limit" } as const;
 
 export function listenToSession(): void {
   rpc.on("session.item", ({ sessionId, item }) => {

@@ -206,7 +206,7 @@ function projectSection(): HTMLElement | null {
         store.set({ project: next });
       }, "Rules saved.");
     } },
-      h("p", { class: "hint-text" }, "Rules, one per line. ", h("code", null, "npm test"), " matches exactly that; ", h("code", null, "npm run *"), " matches anything that starts with it. For MCP tools, write ", h("code", null, "mcp:server/tool"), " or ", h("code", null, "mcp:server/*"), " for all of a server\u2019s tools. Deny wins over allow."),
+      h("p", { class: "hint-text" }, "Rules, one per line. ", h("code", null, "npm test"), " matches exactly that; ", h("code", null, "npm run *"), " matches anything that starts with it. For MCP tools, write ", h("code", null, "mcp:server/tool"), " or ", h("code", null, "mcp:server/*"), " for all of a server\u2019s tools. For web pages, write ", h("code", null, "web:docs.example.com"), " or ", h("code", null, "web:*.example.com"), ". Deny wins over allow."),
       h("div", { class: "columns" }, field("Run without asking", allow), field("Never run", deny)),
       h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save rules"), rules.element)));
 }

@@ -140,6 +140,24 @@ function readCard(request: Of<"read">): HTMLElement {
   return element;
 }
 
+function webCard(request: Of<"web">): HTMLElement {
+  const allow = (decision: "allow" | "allow-always") => () => void answer(element, request, { decision });
+  const plain = request.url.startsWith("http://");
+  const element = card({
+    request, icon: "send", title: "Read this web page?",
+    body: [
+      request.reason ? h("p", { class: "card-reason" }, h("span", null, "The agent\u2019s reason: "), label(request.reason)) : null,
+      h("pre", { class: "exact command", "aria-label": "Address", tabindex: "0" }, exact(request.url)),
+      h("p", { class: "card-reason" }, "The whole address is sent to ", h("code", null, label(request.host)), ", without cookies. What the page says goes to the model.",
+        plain ? " The connection is not encrypted." : ""),
+      warnings(request.url),
+    ],
+    approve: [button("Read once", allow("allow"), true), plain ? null : button("Always allow this site", allow("allow-always"))].filter((control) => control !== null),
+    denyLabel: "Deny", denyPlaceholder: "What should the agent do instead? (optional)",
+  });
+  return element;
+}
+
 function spendingCard(request: Of<"spending">): HTMLElement {
   const money = (amount: number): string => `$${amount.toFixed(2)}`;
   const element = card({
@@ -270,6 +288,7 @@ export function permissionCard(request: PermissionRequest): HTMLElement {
     case "mcp": return mcpCard(request);
     case "edit": return editCard(request);
     case "read": return readCard(request);
+    case "web": return webCard(request);
     case "spending": return spendingCard(request);
   }
 }

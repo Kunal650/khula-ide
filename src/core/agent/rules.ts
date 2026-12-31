@@ -6,7 +6,8 @@
  * on the side of refusing. Allow rules err on the side of asking.
  *
  * Rules that start with "mcp:" are about MCP tools and nothing else, and the
- * tools of MCP servers are covered by no other rule.
+ * tools of MCP servers are covered by no other rule. The same goes for "web:"
+ * and web pages.
  */
 import type { PermissionRules } from "../../shared/protocol.ts";
 
@@ -28,24 +29,26 @@ function hasMeta(command: string): boolean {
 }
 
 const isMcpRule = (rule: string): boolean => /^\s*mcp:/i.test(rule);
+const isWebRule = (rule: string): boolean => /^\s*web:/i.test(rule);
+const isCommandRule = (rule: string): boolean => !isMcpRule(rule) && !isWebRule(rule);
 
 /** Whether "always allow" may store this command as an exact rule. */
 export function canSaveAsRule(command: string): boolean {
   const text = command.trim();
   // A trailing "*" would turn the exact command into a prefix rule.
   // A command such as "mcp:x/y" would become a rule about an MCP tool.
-  return text !== "" && !hasMeta(text) && !text.endsWith("*") && !isMcpRule(text);
+  return text !== "" && !hasMeta(text) && !text.endsWith("*") && isCommandRule(text);
 }
 
 export function isAllowed(command: string, rules: PermissionRules): boolean {
   const text = command.trim();
   if (!text || hasMeta(text)) return false;
-  return rules.allow.some((rule) => !isMcpRule(rule) && matches(text, rule.trim()));
+  return rules.allow.some((rule) => isCommandRule(rule) && matches(text, rule.trim()));
 }
 
 /** The deny rule that covers this command, if any. */
 export function deniedBy(command: string, rules: PermissionRules): string | undefined {
-  const active = rules.deny.filter((rule) => rule.trim() && !isMcpRule(rule));
+  const active = rules.deny.filter((rule) => rule.trim() && isCommandRule(rule));
   if (active.length === 0) return undefined;
   // cmd.exe on Windows drops "^", so that d^el runs del.
   const readings = command.includes("^") ? [command, command.replace(/\^(\r?\n)?/g, "")] : [command];
@@ -139,5 +142,40 @@ export function mcpDeniedBy(server: string, tool: string, rules: PermissionRules
     const pattern = squeeze(rule).toLowerCase().replace(/^mcp:\s*/, "mcp:");
     return matches(name, pattern) || pattern === `mcp:${server}` || pattern === "mcp:*/*" || pattern === "mcp:" ||
       (pattern.startsWith("mcp:*/") && matches(name, `mcp:${server}/${pattern.slice(6)}`));
+  });
+}
+
+// ------------------------------------------------------------------ web pages
+
+/** The host of a rule in the spelling of addresses, so that "web:Bücher.example" works. */
+function hostOf(rule: string): { host: string; below: boolean } | null {
+  const text = squeeze(rule).toLowerCase().replace(/^web:\s*/, "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+  const below = text.startsWith("*.");
+  const name = below ? text.slice(2) : text;
+  if (!name || name.includes("*") || !URL.canParse(`https://${name}`)) return null;
+  return { host: new URL(`https://${name}`).host.replace(/\.+(?=$|:)/, ""), below };
+}
+
+/** The rule for a site. A port that is not the usual one is part of it. */
+export const webRule = (url: URL): string => `web:${url.host}`;
+
+/** "web:docs.example.com" for that host, and "web:*.example.com" for those below it. */
+export function isWebAllowed(url: URL, rules: PermissionRules): boolean {
+  // An allowed site is one whose connection nobody can listen to or change.
+  if (url.protocol !== "https:") return false;
+  return rules.allow.filter(isWebRule).some((rule) => {
+    const of = hostOf(rule);
+    return of !== null && (of.below ? url.host.endsWith(`.${of.host}`) : url.host === of.host);
+  });
+}
+
+/** Also takes "web:*" and "web:", and "web:*.example.com" covers example.com itself, on every port. */
+export function webDeniedBy(url: URL, rules: PermissionRules): string | undefined {
+  return rules.deny.filter(isWebRule).find((rule) => {
+    if (/^\s*web:\s*(https?:\/\/)?\*?(\/.*)?$/i.test(rule)) return true;
+    const of = hostOf(rule);
+    // Better too much than a rule that does nothing.
+    if (!of) return squeeze(rule).toLowerCase().endsWith("*") && url.host.startsWith(squeeze(rule).toLowerCase().slice(4, -1).trim());
+    return [url.host, url.hostname].some((host) => host === of.host || (of.below && host.endsWith(`.${of.host}`)));
   });
 }

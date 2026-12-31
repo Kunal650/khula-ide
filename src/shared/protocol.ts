@@ -176,6 +176,8 @@ export type PermissionRequest = { id: string; sessionId: string } & (
   | { kind: "spending"; spentUsd: number; limitUsd: number }
   /** A file that usually holds passwords or keys. Its content would go to `server`. */
   | { kind: "read"; path: string; reason: "name" | "private-key"; server: string }
+  /** A page on the internet, read without cookies. Whatever is in the address reaches its server. */
+  | { kind: "web"; url: string; host: string; reason: string }
   | {
       kind: "mcp";
       server: string;
