@@ -34,7 +34,7 @@ async function until(check, what, ms = 15_000) {
 
 const launch = {
   async browser(project, env) {
-    const core = spawn(process.execPath, [path.join(root, "dist/core/main.js"), project], { env, stdio: ["ignore", "pipe", "inherit"] });
+    const core = spawn(process.execPath, [path.join(root, "dist/core/main.js"), ...(project ? [project] : [])], { env, stdio: ["ignore", "pipe", "inherit"] });
     let output = "";
     core.stdout.on("data", (data) => (output += data));
     await until(() => /http:\S+/.test(output), "the core prints its address");
@@ -45,8 +45,8 @@ const launch = {
   },
   async desktop(project, env) {
     const app = await _electron.launch(process.env.KHULA_APP
-      ? { executablePath: process.env.KHULA_APP, args: [...flags, project], env }
-      : { args: [...flags, root, project], env });
+      ? { executablePath: process.env.KHULA_APP, args: [...flags, ...(project ? [project] : [])], env }
+      : { args: [...flags, root, ...(project ? [project] : [])], env });
     return { page: await app.firstWindow(), close: () => app.close() };
   },
 };
@@ -157,6 +157,15 @@ async function run(target) {
   } finally {
     await app.close();
     model.close();
+  }
+  // Started again without a folder, it offers the last one, which is still trusted.
+  const second = await launch[target](null, env);
+  try {
+    await second.page.locator(".recent-open").first().click({ timeout: 30_000 });
+    await second.page.getByRole("treeitem", { name: "basket.mjs", exact: true }).waitFor();
+    assert.equal(await second.page.getByRole("button", { name: "Trust this folder" }).count(), 0);
+  } finally {
+    await second.close();
   }
   for (const entry of await readdir(dir, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || entry.parentPath.startsWith(path.join(dir, "config"))) continue;

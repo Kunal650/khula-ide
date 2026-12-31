@@ -260,13 +260,17 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   old.updatedAt = new Date(Date.now() - 26 * 3600_000).toISOString();
   old.transcript.push({ type: "user", id: "u1", text: "Rename the tax constant", at: old.updatedAt }, { type: "assistant", id: "a1", text: "Renamed it.", at: old.updatedAt });
 
+  let recent = ["/work/before", "/work/old"];
   const methods = {
     "project.get": () => info(),
     "project.open": ({ root }) => {
       if (/missing/.test(root)) fail("not-found", `There is no folder at ${root}.`);
       open = root;
+      recent = [root, ...recent.filter((other) => other !== root)];
       return info();
     },
+    "project.recent": () => recent,
+    "project.forgetRecent": ({ root }) => (recent = recent.filter((other) => other !== root)),
     "project.trust": async ({ trusted: value }) => {
       needProject();
       await new Promise((resolve) => setTimeout(resolve, trustMs));

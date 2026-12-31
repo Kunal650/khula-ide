@@ -31,6 +31,18 @@ test("projects are untrusted until the user says otherwise", async () => {
   expect(Object.keys(JSON.parse(readFileSync(path.join(dir, "projects.json"), "utf8")))).toEqual(["/p", "/q", "/r"]);
 });
 
+test("recent folders outlive a restart, the newest first", async () => {
+  const dir = tempDir();
+  const store = await StateStore.open(dir);
+  expect(await store.recentFolders()).toEqual([]);
+  for (let i = 0; i < 10; i++) await store.addRecentFolder(`/p${i}`);
+  await store.addRecentFolder("/p5");
+  const again = await StateStore.open(dir);
+  expect(await again.recentFolders()).toEqual(["/p5", "/p9", "/p8", "/p7", "/p6", "/p4", "/p3", "/p2"]);
+  await again.forgetRecentFolder("/p9");
+  expect((await store.recentFolders()).slice(0, 2)).toEqual(["/p5", "/p8"]);
+});
+
 test("a damaged file is kept aside and grants nothing", async () => {
   const dir = tempDir({ "projects.json": `{"/p":{"trusted":"yes"}}`, "settings.json": "{" });
   const store = await StateStore.open(dir);

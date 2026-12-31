@@ -2,22 +2,14 @@
 import type { GitStatus, ProjectInfo } from "../shared/protocol.ts";
 import { debounce } from "./lib/dom.ts";
 import { errorCode, errorText, rpc } from "./lib/rpc.ts";
-import { load, save } from "./lib/storage.ts";
 import { toast, toastError } from "./parts/toast.ts";
 import { clearSession, listenToSession, restoreSession, trustChange } from "./session.ts";
 import { filesChanged, projectSwitched, reconnected, store } from "./state.ts";
-
-export const recentFolders = (): string[] => load<string[]>("recent", []);
-
-export function forgetRecent(root: string): void {
-  save("recent", recentFolders().filter((other) => other !== root));
-}
 
 /** Set by the editor: asks about unsaved files, and says whether to go on. */
 export const guards = { mayLeaveProject: async (): Promise<boolean> => true };
 
 async function enter(project: ProjectInfo): Promise<void> {
-  save("recent", [project.root, ...recentFolders().filter((root) => root !== project.root)].slice(0, 8));
   clearSession();
   store.set({ project, git: null, gitError: null, loaded: true });
   document.title = `${project.name} \u2013 Khula`;

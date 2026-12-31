@@ -274,6 +274,9 @@ export interface ActivityEntry {
 export interface Methods {
   "project.get": [Record<string, never>, ProjectInfo | null];
   "project.open": [{ root: string }, ProjectInfo];
+  /** Folders opened lately, the newest first. They need not exist any more. */
+  "project.recent": [Record<string, never>, string[]];
+  "project.forgetRecent": [{ root: string }, string[]];
   "project.trust": [{ trusted: boolean }, ProjectInfo];
   "project.setRules": [PermissionRules, ProjectInfo];
 

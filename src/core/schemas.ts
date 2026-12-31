@@ -67,6 +67,8 @@ export const mcpServerSchema: z.ZodType<McpServerConfig> = z.discriminatedUnion(
 export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "project.get": none,
   "project.open": z.object({ root: z.string().min(1).max(4096) }),
+  "project.recent": none,
+  "project.forgetRecent": z.object({ root: z.string().min(1).max(4096) }),
   "project.trust": z.object({ trusted: z.boolean() }),
   "project.setRules": rulesSchema,
 

@@ -110,6 +110,8 @@ export class Core {
       this.#project = next;
       this.#language = language;
       this.#options.onProjectOpened?.(root);
+      // Only a convenience: the folder is open, whether or not this can be saved.
+      await this.#options.state.addRecentFolder(root).catch((error: unknown) => console.error("The list of recent folders could not be saved.", error));
       void this.#mcp.sync().catch(() => {});
       return next.info();
     });
@@ -162,6 +164,11 @@ export class Core {
   readonly #handlers: Handlers = {
     "project.get": () => this.#project?.info() ?? null,
     "project.open": ({ root }) => this.openProject(root),
+    "project.recent": () => this.#options.state.recentFolders(),
+    "project.forgetRecent": async ({ root }) => {
+      await this.#options.state.forgetRecentFolder(root);
+      return this.#options.state.recentFolders();
+    },
     "project.trust": async ({ trusted }) => {
       const project = this.#open();
       await this.#options.state.updateProject(project.root, (record) => ({ ...record, trusted }));

@@ -138,6 +138,14 @@ await flow("native folder picker", { init: () => { window.khulaDesktop = { pickF
   await until(() => mock.lastCall("project.open")?.root === "/work/picked", "picked folder opens");
 });
 
+await flow("recent folders", {}, async (page, mock) => {
+  await button(page, "Remove /work/old from the list").click();
+  await until(() => mock.lastCall("project.forgetRecent")?.root === "/work/old", "the folder is forgotten");
+  await until(async () => await page.locator(".recent-open").count() === 1, "it leaves the list");
+  await page.locator(".recent-open").click();
+  await until(() => mock.lastCall("project.open")?.root === "/work/before", "the recent folder opens");
+});
+
 await flow("files: tree, edit, save, create, rename, delete", { mock: opened }, async (page, mock) => {
   // With nothing picked, a new folder goes to the top, not into the first one.
   await page.getByRole("treeitem", { name: "src" }).waitFor();

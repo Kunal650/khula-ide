@@ -25,6 +25,8 @@ export interface ProjectRecord {
 const settingsSchema = z.object({ model: modelConfigSchema });
 const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rules: rulesSchema }));
 const serversSchema = z.array(mcpServerSchema);
+const recentSchema = z.array(z.string());
+const MAX_RECENT = 8;
 
 /**
  * What Khula remembers, in the user's data folder and never in a project: a
@@ -86,6 +88,25 @@ export class StateStore {
       const next = change(await this.#load("mcp.json", serversSchema) ?? []);
       await this.#save("mcp.json", next);
       this.#mcpServers = next;
+    });
+  }
+
+  /** Folders opened lately, the newest first. Read each time: another window may have added one. */
+  recentFolders(): Promise<string[]> {
+    return this.#inTurn(async () => await this.#load("recent.json", recentSchema) ?? []);
+  }
+
+  addRecentFolder(root: string): Promise<void> {
+    return this.#changeRecent((folders) => [root, ...folders.filter((other) => other !== root)].slice(0, MAX_RECENT));
+  }
+
+  forgetRecentFolder(root: string): Promise<void> {
+    return this.#changeRecent((folders) => folders.filter((other) => other !== root));
+  }
+
+  #changeRecent(change: (folders: string[]) => string[]): Promise<void> {
+    return this.#inTurn(async () => {
+      await this.#save("recent.json", change(await this.#load("recent.json", recentSchema) ?? []));
     });
   }
 

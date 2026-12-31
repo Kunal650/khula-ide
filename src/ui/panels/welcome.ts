@@ -1,10 +1,11 @@
 /** The first screen: choose a folder to work in. */
-import { forgetRecent, openProject, recentFolders } from "../app.ts";
+import { openProject } from "../app.ts";
 import { fill, h } from "../lib/dom.ts";
 import { icon, mark } from "../lib/icons.ts";
-import { errorText } from "../lib/rpc.ts";
+import { errorText, rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { openDialog } from "../parts/dialog.ts";
+import { toastError } from "../parts/toast.ts";
 import { store } from "../state.ts";
 
 function folderForm(onOpen: () => void): HTMLElement {
@@ -24,14 +25,14 @@ function folderForm(onOpen: () => void): HTMLElement {
   };
   const native = window.khulaDesktop?.pickFolder;
   const recent = h("div", { class: "recent" });
-  const drawRecent = (): void => {
-    const folders = recentFolders();
+  const drawRecent = (folders: string[]): void => {
     fill(recent, folders.length ? [h("h3", null, "Recent folders"), h("ul", null, folders.map((root) => h("li", null,
       h("button", { type: "button", class: "recent-open", onclick: () => void open(root) },
         h("span", null, label(root.split(/[\\/]/).filter(Boolean).pop() ?? root)), h("small", null, label(root))),
-      h("button", { type: "button", class: "icon-button", "aria-label": `Remove ${root} from the list`, title: "Remove from the list", onclick: () => { forgetRecent(root); drawRecent(); } }, icon("close", 12)))))] : null);
+      h("button", { type: "button", class: "icon-button", "aria-label": `Remove ${root} from the list`, title: "Remove from the list", onclick: () => void rpc.call("project.forgetRecent", { root }).then(drawRecent, toastError) }, icon("close", 12)))))] : null);
   };
-  drawRecent();
+  // Without the list, a folder can still be opened.
+  rpc.call("project.recent", {}).then(drawRecent, () => {});
   return h("div", { class: "folder-form" },
     native ? h("button", { type: "button", class: "button button-primary button-large", onclick: async () => {
       const root = await native().catch((error: unknown) => { problem.textContent = errorText(error); return null; });
