@@ -223,6 +223,9 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       s.processes = [{ id: "p1", command: "npm run dev", startedAt: now() }];
       started("done", "Listening on http://localhost:5173\n\nProcess p1 is running.");
       await say(s, "The server runs.");
+    } else if (/keep quiet/.test(text)) {
+      // As the real agent does while a tool waits for an answer: it runs, and writes nothing.
+      while (s.running) await sleep(20);
     } else if (/talk/.test(text)) {
       for (let i = 0; i < 400 && s.running; i++) await say(s, `Line ${i} of a long answer.\n\n`);
     } else {

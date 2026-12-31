@@ -953,7 +953,7 @@ await flow("MCP servers in settings", { mock: opened }, async (page, mock) => {
 
 await flow("agent: MCP tool cards", { mock: opened }, async (page, mock) => {
   await page.getByText("What are we building?").waitFor();
-  await send(page, "talk for a while");
+  await send(page, "keep quiet");
   await until(() => [...mock.sessions.values()].some((s) => s.running), "the session runs");
   const { id } = [...mock.sessions.values()].find((s) => s.running);
   const ask = (tool) => void mock.askFrom(id, {
