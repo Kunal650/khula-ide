@@ -2,9 +2,9 @@ import { chmod, mkdir, readFile, realpath, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { APP_ID, APP_NAME, type EditHook, type Limits, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
+import { APP_ID, APP_NAME, type EditHook, type LanguageServerConfig, type Limits, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
 import { sameModel } from "../shared/models.ts";
-import { hooksSchema, limitsSchema, mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
+import { hooksSchema, languageServersSchema, limitsSchema, mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
 import { writeAtomic } from "./workspace/atomic.ts";
 import { errnoOf } from "./workspace/errors.ts";
 
@@ -43,6 +43,7 @@ export class StateStore {
   #saved: ModelConfig[] = [];
   #projects = new Map<string, ProjectRecord>();
   #mcpServers: McpServerConfig[] = [];
+  #languageServers: LanguageServerConfig[] = [];
   #limits: Limits = { spendUsd: null, keepDays: null };
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -60,6 +61,7 @@ export class StateStore {
     await store.#loadProjects();
     store.#mcpServers = await store.#load("mcp.json", serversSchema) ?? [];
     store.#limits = await store.#load("limits.json", limitsSchema) ?? store.#limits;
+    store.#languageServers = await store.#load("languages.json", languageServersSchema) ?? [];
     return store;
   }
 
@@ -71,6 +73,18 @@ export class StateStore {
     return this.#inTurn(async () => {
       await this.#save("limits.json", limits);
       this.#limits = limits;
+    });
+  }
+
+  /** Those that the person added. */
+  get languageServers(): readonly LanguageServerConfig[] {
+    return this.#languageServers;
+  }
+
+  setLanguageServers(servers: LanguageServerConfig[]): Promise<void> {
+    return this.#inTurn(async () => {
+      await this.#save("languages.json", servers);
+      this.#languageServers = servers;
     });
   }
 

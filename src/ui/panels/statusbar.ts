@@ -4,7 +4,7 @@ import { register, runCommand } from "../commands.ts";
 import { debounce, fill, h } from "../lib/dom.ts";
 import type { Child } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
-import { languages, problems, SERVER_NAMES } from "../lib/language.ts";
+import { languages, problems, serverName } from "../lib/language.ts";
 import { rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { announce, announceUrgent } from "../parts/announce.ts";
@@ -32,7 +32,7 @@ const KIND_NAMES = { error: "Error", warning: "Warning", info: "Note", hint: "Hi
 function findProblems(query: string): PickerItem[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const troubles = words.length ? [] : Object.values(languages.state.servers).flatMap((status): PickerItem[] =>
-    (status.message ? [{ content: [h("span", null, `${SERVER_NAMES[status.server]} support`), h("small", null, label(status.message))], run: () => {} }] : []));
+    (status.message ? [{ content: [h("span", null, `${serverName(status.server)} support`), h("small", null, label(status.message))], run: () => {} }] : []));
   return [...troubles, ...problems(activePath())
     .map((item) => ({ item, text: `${KIND_NAMES[item.severity]}: ${item.message.split("\n")[0]}` }))
     .filter(({ item, text }) => words.every((word) => `${text} ${item.path}`.toLowerCase().includes(word)))
@@ -56,8 +56,8 @@ function problemsItem(): HTMLElement {
     const [errors, warnings] = [count("error"), count("warning")];
     const found = [errors ? plural(errors, "error") : "", warnings ? plural(warnings, "warning") : ""].filter(Boolean).join(", ") || "No problems";
     const state = busy.flatMap(({ server, state }) =>
-      (state === "starting" ? [`${SERVER_NAMES[server]} starting\u2026`] : state === "failed" ? [`${SERVER_NAMES[server]} support stopped`] : [])).join(", ");
-    const ready = busy.filter((status) => status.state === "ready").map((status) => SERVER_NAMES[status.server]).join(" and ");
+      (state === "starting" ? [`${serverName(server)} starting\u2026`] : state === "failed" ? [`${serverName(server)} support stopped`] : [])).join(", ");
+    const ready = busy.filter((status) => status.state === "ready").map((status) => serverName(status.server)).join(" and ");
     const box = item(`List the problems in open files${ready ? `. ${ready} support is on` : ""}`, listProblems,
       icon(errors || warnings ? "warn" : "check", 14), found, state ? h("span", { class: "cost" }, state) : null);
     // Filling the slot must not take the focus away from someone who is on it.

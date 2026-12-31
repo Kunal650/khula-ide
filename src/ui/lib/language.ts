@@ -13,10 +13,18 @@ const CHANGE_DELAY_MS = 200;
 /** The core does not pass larger files on. */
 const MAX_LENGTH = 2_000_000;
 
+/** Those that come with Khula, by Monaco's name of the language. */
 export const SERVER_OF: Readonly<Record<string, LanguageServerId>> = {
   typescript: "typescript", javascript: "typescript", python: "python",
 };
-export const SERVER_NAMES: Record<LanguageServerId, string> = { typescript: "TypeScript", python: "Python" };
+const NAMES = new Map([["typescript", "TypeScript"], ["python", "Python"]]);
+export const serverName = (server: LanguageServerId): string => NAMES.get(server) ?? server;
+
+function serverOf(path: string, model: Editor.ITextModel): LanguageServerId | undefined {
+  const file = path.toLowerCase();
+  return SERVER_OF[model.getLanguageId()]
+    ?? store.state.settings?.languageServers.find(({ extensions }) => extensions.some((one) => file.endsWith(one)))?.name;
+}
 
 interface LanguageState {
   servers: Readonly<Record<LanguageServerId, LanguageServerStatus>>;
@@ -31,23 +39,25 @@ export const languages = new Store<LanguageState>({ servers: OFF, diagnostics: n
 
 /** Whether a server is in charge. If not, Monaco's own checks of single files are. */
 export const isServed = (server: LanguageServerId): boolean =>
-  (store.state.project?.trusted ?? false) && languages.state.servers[server].state !== "failed";
+  (store.state.project?.trusted ?? false) && languages.state.servers[server]?.state !== "failed";
 
 interface Doc {
   path: string;
   model: Editor.ITextModel;
-  server: LanguageServerId;
   /** The version that the core has; null when the file is not open there. */
   sent: number | null;
   timer?: ReturnType<typeof setTimeout>;
 }
 const docs = new Map<string, Doc>();
 
+function hasServer(doc: Doc): boolean {
+  const server = serverOf(doc.path, doc.model);
+  return server !== undefined && isServed(server);
+}
+
 /** Keeps the core informed about an open file until its model is disposed. */
 export function follow(path: string, model: Editor.ITextModel): void {
-  const server = SERVER_OF[model.getLanguageId()];
-  if (!server) return;
-  const doc: Doc = { path, model, server, sent: null };
+  const doc: Doc = { path, model, sent: null };
   docs.set(path, doc);
   model.onDidChangeContent(() => {
     clearTimeout(doc.timer);
@@ -69,7 +79,7 @@ function withdraw(doc: Doc): void {
 
 function flush(doc: Doc): void {
   clearTimeout(doc.timer);
-  if (!rpc.ready || !store.state.project?.trusted) return;
+  if (!rpc.ready || !store.state.project?.trusted || !serverOf(doc.path, doc.model)) return;
   const version = doc.model.getVersionId();
   if (doc.sent === version) return;
   if (doc.model.getValueLength() > MAX_LENGTH) return withdraw(doc);
@@ -81,7 +91,7 @@ function flush(doc: Doc): void {
 /** The core has the text on screen after this. False when no server looks after the file. */
 export function sendNow(path: string): boolean {
   const doc = docs.get(path);
-  if (!doc || !isServed(doc.server)) return false;
+  if (!doc || !hasServer(doc)) return false;
   flush(doc);
   return doc.sent !== null;
 }
@@ -91,7 +101,7 @@ type Question = Extract<Method, "lsp.completion" | "lsp.hover" | "lsp.definition
 /** Asks about a place in an open file. Undefined when there is no server for it, or no answer. */
 export async function ask<M extends Question>(method: M, model: Editor.ITextModel, params: Omit<Methods[M][0], "path">): Promise<Methods[M][1] | undefined> {
   const doc = [...docs.values()].find((other) => other.model === model);
-  if (!doc || !isServed(doc.server)) return undefined;
+  if (!doc || !hasServer(doc)) return undefined;
   flush(doc); // The answer must be about the text on screen.
   if (doc.sent === null) return undefined;
   try {
@@ -114,7 +124,7 @@ async function resync(): Promise<void> {
 }
 
 rpc.on("lsp.status", (status) => {
-  if (Object.hasOwn(OFF, status.server)) languages.set({ servers: { ...languages.state.servers, [status.server]: status } });
+  languages.set({ servers: { ...languages.state.servers, [status.server]: status } });
 });
 rpc.on("lsp.diagnostics", ({ path, items }) => {
   if (!store.state.project?.trusted) return;
@@ -128,6 +138,13 @@ let trusted = false;
 store.watch((s) => [s.project?.trusted ?? false], (now) => {
   if (now !== trusted) void resync();
   trusted = now;
+});
+
+let configured = "[]";
+store.watch((s) => [s.settings], (settings) => {
+  const now = JSON.stringify(settings?.languageServers ?? []);
+  if (now !== configured) void resync();
+  configured = now;
 });
 
 export interface Problem extends Diagnostic { path: string }

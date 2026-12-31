@@ -2,13 +2,15 @@ import fs from "node:fs";
 import module, { createRequire } from "node:module";
 import path from "node:path";
 import url from "node:url";
-import type { LanguageServerId } from "../../shared/protocol.ts";
+import type { LanguageServerConfig, LanguageServerId } from "../../shared/protocol.ts";
 
 export interface Program {
   command: string;
   args: string[];
   /** Added to the environment of this program only. */
   env?: Record<string, string>;
+  /** Set up by the person. It may be a script that starts others. */
+  own?: boolean;
 }
 
 const require = createRequire(import.meta.url);
@@ -41,7 +43,8 @@ function python(): Program {
   };
 }
 
-export async function findProgram(id: LanguageServerId): Promise<Program> {
+export async function findProgram(id: LanguageServerId, own?: LanguageServerConfig): Promise<Program> {
+  if (own) return { command: own.command, args: own.args, own: true };
   return id === "typescript" ? typescript() : python();
 }
 

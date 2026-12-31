@@ -105,6 +105,8 @@ export interface Settings {
   /** True when keys are kept in the OS keychain (desktop), false when memory only. */
   keysPersisted: boolean;
   limits: Limits;
+  /** Those that the person added. */
+  languageServers: LanguageServerConfig[];
 }
 
 /** Set by the person, for all projects. null: no limit. */
@@ -351,7 +353,17 @@ export interface SignatureHelp {
   activeParameter: number;
 }
 
-export type LanguageServerId = "typescript" | "python";
+/** "typescript" and "python" come with Khula. Any other is the name of a LanguageServerConfig. */
+export type LanguageServerId = string;
+/** A program on the person's computer that speaks LSP. Runs only in trusted folders. */
+export interface LanguageServerConfig {
+  name: string;
+  /** With the dot, in lowercase. Each belongs to one server only. */
+  extensions: string[];
+  /** On the PATH, or a full path. */
+  command: string;
+  args: string[];
+}
 /** Text of a file that was in an editor and not saved. */
 export interface Draft {
   path: string;
@@ -522,6 +534,8 @@ export interface Methods {
   "settings.models": [{ provider: ProviderId; baseUrl?: string }, string[]];
   /** Deletes sessions at once when `keepDays` asks for it. */
   "settings.setLimits": [Limits, Settings];
+  /** Replaces the whole list. Servers that changed start again when a file of theirs opens. */
+  "settings.setLanguageServers": [LanguageServerConfig[], Settings];
   /** How many sessions, of all projects, such a `keepDays` would delete now. */
   "settings.countOld": [{ days: number }, { count: number }];
   /** The key is for the server at this address only. An empty key removes the stored one. */

@@ -381,6 +381,42 @@ await flow("languages: problems, completion, hover, definition, references", { m
   await page.locator(".code-host:visible .squiggly-error").first().waitFor();
 });
 
+await flow("languages: the person adds a language server", { mock: opened }, async (page, mock) => {
+  mock.writeOnDisk("main.go", "package main\noops\n");
+  await openFromTree(page, "main.go");
+  await page.waitForTimeout(100);
+  assert.equal(mock.documents.has("main.go"), false, "nobody looks after it yet");
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByRole("group", { name: "Add a language server" }).getByRole("button", { name: "Go", exact: true }).click();
+  const program = dialog.getByLabel("Program");
+  assert.equal(await program.inputValue(), "gopls");
+  await program.fill("./gopls");
+  await dialog.getByRole("button", { name: "Save language server" }).click();
+  await dialog.getByText("Give the name of a program on your PATH, or its full path.").waitFor();
+  await program.fill("gopls");
+  await dialog.getByLabel("File endings").fill("go, *.MOD");
+  await dialog.getByRole("button", { name: "Save language server" }).click();
+  await until(() => mock.lastCall("settings.setLanguageServers")?.[0].command === "gopls", "it is saved");
+  assert.deepEqual(mock.lastCall("settings.setLanguageServers"), [{ name: "Go", extensions: [".go", ".mod"], command: "gopls", args: [] }]);
+  const row = dialog.locator(".language", { hasText: "Go" });
+  await row.getByText("Running").waitFor(); // The file that is open went to it at once.
+  await row.scrollIntoViewIfNeeded();
+  await shoot(page, "languages-dark");
+  await page.keyboard.press("Escape");
+  await button(page, "1 error").waitFor();
+  await page.locator(".code-host:visible .view-lines").first().click();
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type("with");
+  await page.keyboard.press("Control+Space");
+  await page.locator(".suggest-widget.visible").getByText("withDiscount").waitFor();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+,");
+  await dialog.getByRole("button", { name: "Remove Go" }).click();
+  await row.waitFor({ state: "detached" });
+  assert.deepEqual(mock.lastCall("settings.setLanguageServers"), []);
+});
+
 await flow("languages: restricted mode asks no server", { mock: { project: ROOT } }, async (page, mock) => {
   await page.getByRole("alertdialog").getByRole("button", { name: "Stay restricted" }).click();
   await openFromTree(page, "src", "price.ts");
@@ -1201,7 +1237,7 @@ await flow("MCP servers in settings", { mock: opened }, async (page, mock) => {
   await row.getByRole("button", { name: "Remove tracker" }).click();
   await button(page, "Remove server").click();
   await until(() => mock.lastCall("mcp.remove")?.name === "tracker", "the server is removed");
-  await until(async () => await dialog.locator(".mcp-server:not(.skill)").count() === 1, "it leaves the list");
+  await until(async () => await dialog.locator(".mcp-server:not(.skill, .language)").count() === 1, "it leaves the list");
   assert.ok(!(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).includes("tok-secret"));
 });
 

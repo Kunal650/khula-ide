@@ -422,7 +422,7 @@ async function format(tab: FileTab, quiet: boolean): Promise<void> {
     } else if (active === tab) {
       const action = codeEditor?.getAction("editor.action.formatDocument");
       if (action?.isSupported()) await action.run();
-      else if (!quiet) toast("There is no formatter for this file. For Python, install Ruff or Black in the project\u2019s .venv.", "error");
+      else if (!quiet) toast("There is no formatter for this file. Its language server may be able to: see Languages in Settings. For Python, install Ruff or Black in the project\u2019s .venv.", "error");
     }
   } catch (error) {
     toastError(error); // Saving goes on: the text matters more than its looks.

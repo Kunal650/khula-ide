@@ -1,9 +1,11 @@
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, type ChildProcessByStdio, spawn, type SpawnOptions } from "node:child_process";
+import type { Readable, Writable } from "node:stream";
 import {
   CancellationTokenSource, createMessageConnection, ErrorCodes, LSPErrorCodes, type MessageConnection,
   ResponseError, StreamMessageReader, StreamMessageWriter,
 } from "vscode-languageserver-protocol/node";
-import { CoreError, type LanguageServerId, type LanguageServerStatus } from "../../shared/protocol.ts";
+import { CoreError, type LanguageServerConfig, type LanguageServerId, type LanguageServerStatus } from "../../shared/protocol.ts";
+import { endTree, running, signalGroup, startProgram, WINDOWS } from "../process-tree.ts";
 import { isObj, list } from "./convert.ts";
 import { findProgram, type Program, settingsFor } from "./programs.ts";
 import { SizeGate } from "./size-gate.ts";
@@ -32,6 +34,8 @@ export const SERVER_LIMITS: ServerLimits = {
 
 export interface ServerOptions {
   id: LanguageServerId;
+  /** For one that the person added. */
+  own?: LanguageServerConfig;
   root: string;
   uris: Uris;
   childEnv: () => NodeJS.ProcessEnv;
@@ -49,6 +53,7 @@ export interface ServerOptions {
 /** One process, from start to end. */
 interface Session {
   child: ChildProcess;
+  kill: () => void;
   connection: MessageConnection;
   end: (reason: string) => void;
   /** Grows with everything that the server sends. */
@@ -57,11 +62,13 @@ interface Session {
   backlog: number;
   triggers: Set<string>;
   resolves: boolean;
+  formats: boolean;
   /** Names of registrations for diagnostics on request; the first is from its capabilities. */
   pulls: Set<string>;
 }
 
-const TITLES: Record<LanguageServerId, string> = { typescript: "TypeScript", python: "Python" };
+const TITLES = new Map([["typescript", "TypeScript"], ["python", "Python"]]);
+export const titleOf = (id: LanguageServerId): string => TITLES.get(id) ?? id;
 
 /** Errors that mean "ask again later", not that something is wrong. */
 const PASSING = new Set<number>([LSPErrorCodes.RequestCancelled, LSPErrorCodes.ContentModified, LSPErrorCodes.ServerCancelled]);
@@ -101,6 +108,10 @@ export class LanguageServer {
     return this.#session?.resolves ?? false;
   }
 
+  get formats(): boolean {
+    return this.#session?.formats ?? false;
+  }
+
   isTrigger(character: string): boolean {
     return this.#session?.triggers.has(character) ?? false;
   }
@@ -129,7 +140,7 @@ export class LanguageServer {
   stop(): void {
     this.#turn++;
     this.#clear();
-    this.#ready.reject(new CoreError("failed", `${TITLES[this.#options.id]} support was stopped.`));
+    this.#ready.reject(new CoreError("failed", `${titleOf(this.#options.id)} support was stopped.`));
     this.#renewReady();
     this.#set("off");
   }
@@ -166,12 +177,12 @@ export class LanguageServer {
         if (session && session.heard === heard && ++session.silent >= this.#options.limits.silentRequests) {
           session.end("It stopped answering.");
         }
-        throw new CoreError("failed", `${TITLES[this.#options.id]} support did not answer in time.`);
+        throw new CoreError("failed", `${titleOf(this.#options.id)} support did not answer in time.`);
       }
       if (error instanceof CoreError) throw error;
       if (error instanceof ResponseError && PASSING.has(error.code)) return null;
       // What the server says about it is untrusted and rarely helps.
-      throw new CoreError("failed", `${TITLES[this.#options.id]} support could not answer.`);
+      throw new CoreError("failed", `${titleOf(this.#options.id)} support could not answer.`);
     }
   }
 
@@ -193,7 +204,7 @@ export class LanguageServer {
     const session = this.#session;
     this.#session = null;
     if (!session) return;
-    session.child.kill("SIGKILL");
+    session.kill();
     session.connection.dispose(); // Also rejects the requests that are waiting.
   }
 
@@ -214,9 +225,9 @@ export class LanguageServer {
     if (this.#status.state !== "starting") this.#set("starting"); // Keeps the reason of a crash.
     let program: Program;
     try {
-      program = await (this.#options.find ?? findProgram)(this.#options.id);
+      program = await (this.#options.find ?? ((id) => findProgram(id, this.#options.own)))(this.#options.id);
     } catch (error) {
-      console.error(`${TITLES[this.#options.id]} support was not found:`, error);
+      console.error(`${titleOf(this.#options.id)} support was not found:`, error);
       if (turn === this.#turn) this.#fail("It is not installed for this system.");
       return;
     }
@@ -225,25 +236,43 @@ export class LanguageServer {
 
   #launch(turn: number, program: Program): void {
     const { root, limits, childEnv } = this.#options;
-    const child = spawn(program.command, program.args, {
-      cwd: root, env: { ...childEnv(), ...program.env }, stdio: ["pipe", "pipe", "ignore"], windowsHide: true,
-    });
+    const options = { cwd: root, env: { ...childEnv(), ...program.env }, stdio: ["pipe", "pipe", "ignore"] } satisfies SpawnOptions;
+    const child = (program.own ? startProgram(program.command, program.args, options)
+      : spawn(program.command, program.args, { ...options, windowsHide: true })) as ChildProcessByStdio<Writable, Readable, null>;
+    const kill = (): void => {
+      if (!program.own || child.pid === undefined) child.kill("SIGKILL");
+      else if (!WINDOWS) signalGroup(child.pid, "SIGKILL");
+      else if (running.has(child.pid)) void endTree(child.pid);
+    };
     const gate = new SizeGate(limits.messageBytes);
     const connection = createMessageConnection(new StreamMessageReader(gate), new StreamMessageWriter(child.stdin));
     let over = false;
     const end = (reason: string): void => {
       if (over) return;
       over = true;
-      child.kill("SIGKILL");
+      kill();
       if (turn === this.#turn) this.#crashed(reason);
     };
     const session: Session = {
-      child, connection, end, heard: 0, silent: 0, backlog: 0, triggers: new Set(), resolves: false, pulls: new Set(),
+      child, kill, connection, end, heard: 0, silent: 0, backlog: 0, triggers: new Set(), resolves: false, formats: false, pulls: new Set(),
     };
     this.#session = session;
 
-    child.on("error", () => end("It could not be started."));
-    child.on("exit", (code, signal) => end(`It ended unexpectedly (${signal ?? `code ${code}`}).`));
+    child.on("error", (error: NodeJS.ErrnoException) => {
+      if (!program.own || error.code !== "ENOENT" || turn !== this.#turn) return end("It could not be started.");
+      // Trying again would not find it either.
+      over = true;
+      this.#clear();
+      this.#fail(`The program "${program.command}" was not found. Check that it is installed. If it is not on your PATH, give its full path in Settings.`);
+    });
+    child.on("exit", (code, signal) => {
+      if (program.own && child.pid !== undefined) {
+        // What it leaves behind would be without a parent.
+        if (!WINDOWS) signalGroup(child.pid, "SIGKILL");
+        running.delete(child.pid);
+      }
+      end(`It ended unexpectedly (${signal ?? `code ${code}`}).`);
+    });
     child.stdin.on("error", () => end("It closed its input."));
     child.stdout.on("error", () => end("Its output failed."));
     gate.on("error", (error) => end(error.message));
@@ -269,6 +298,7 @@ export class LanguageServer {
         session.triggers = new Set(characters);
         session.resolves = can.completionProvider.resolveProvider === true;
       }
+      session.formats = Boolean(can.documentFormattingProvider);
       if (can.diagnosticProvider) session.pulls.add("");
       connection.sendNotification("initialized", {}).catch(() => {});
       this.#set("ready");
@@ -293,10 +323,10 @@ export class LanguageServer {
   #fail(message: string): void {
     this.#crashes.push(Date.now());
     this.#set("failed", message);
-    this.#ready.reject(new CoreError("failed", `${TITLES[this.#options.id]} support is off. ${message}`));
+    this.#ready.reject(new CoreError("failed", `${titleOf(this.#options.id)} support is off. ${message}`));
     this.#renewReady();
     // Requests that come from now on fail at once instead of waiting.
-    this.#ready.reject(new CoreError("failed", `${TITLES[this.#options.id]} support is off. ${message}`));
+    this.#ready.reject(new CoreError("failed", `${titleOf(this.#options.id)} support is off. ${message}`));
   }
 
   /** Requests from the server. Each one gets an answer, or it may wait for it for ever. */

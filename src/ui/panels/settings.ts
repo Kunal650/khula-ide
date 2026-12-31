@@ -17,6 +17,7 @@ import { field, outcome } from "./form.ts";
 import { placeOf } from "./models.ts";
 import { wideText } from "./trust.ts";
 import { updateSection } from "./updates.ts";
+import { closeLanguagesSection, languagesSection } from "./languages.ts";
 import { closeMcpSection, mcpSection } from "./mcp.ts";
 import { skillsSection } from "./skills.ts";
 
@@ -296,5 +297,5 @@ export function openSettings(): void {
   });
   const model = modelSection(settings, key.show, check.run);
   model.checkSlot.append(check.element);
-  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), skillsSection(), projectSection(), limitsSection(), editorSection(), looksSection(), updateSection()], onClose: closeMcpSection });
+  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), skillsSection(), projectSection(), limitsSection(), editorSection(), languagesSection(), looksSection(), updateSection()], onClose: () => { closeMcpSection(); closeLanguagesSection(); } });
 }

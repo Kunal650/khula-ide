@@ -55,7 +55,7 @@ export async function checkNow(host: ActionHost, input: string): Promise<Outcome
   const { content } = await workspace.read(file);
   if (holdsPrivateKey(content)) return secret;
   const check = host.deps.checkFile(file);
-  if (!check) return { status: "error", output: `There is no language support for ${file} now. It covers TypeScript, JavaScript and Python.` };
+  if (!check) return { status: "error", output: `There is no language support for ${file} now. It covers TypeScript, JavaScript, Python, and the languages that the person added in Settings.` };
   try {
     const errors = await check.errors(content, { signal: host.signal, timeoutMs: CHECK_TIMEOUT_MS });
     if (!errors) return { status: "error", output: `The language server gave no answer about ${file}. This says nothing about the file.` };

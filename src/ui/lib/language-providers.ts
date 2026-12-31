@@ -2,7 +2,7 @@
 import * as monaco from "monaco-editor";
 import type { Diagnostic, LanguageServerId, Location, Range, TextEdit } from "../../shared/protocol.ts";
 import { toast } from "../parts/toast.ts";
-import { filesChanged, projectSwitched } from "../state.ts";
+import { filesChanged, projectSwitched, store } from "../state.ts";
 import { ask, languages, SERVER_OF } from "./language.ts";
 import { rpc } from "./rpc.ts";
 
@@ -37,9 +37,11 @@ const TRIGGERS: Record<LanguageServerId, string[]> = {
   typescript: [".", "\"", "'", "`", "/", "@", "<", "#"],
   python: [".", "[", "\"", "'"],
 };
+/** Of the others only the core knows which count. It says at once that there is nothing for the rest. */
+const ANY_TRIGGER = [".", ":", ">", "<", "\"", "'", "/", "@", "#", "$", "\\"];
 
 const completion = (server: LanguageServerId): monaco.languages.CompletionItemProvider => ({
-  triggerCharacters: TRIGGERS[server],
+  triggerCharacters: TRIGGERS[server] ?? ANY_TRIGGER,
   async provideCompletionItems(model, position, context) {
     const trigger = context.triggerKind === monaco.languages.CompletionTriggerKind.TriggerCharacter ? context.triggerCharacter : undefined;
     const answer = await ask("lsp.completion", model, { position: toPosition(position), ...(trigger && { trigger }) });
@@ -169,13 +171,24 @@ languages.watch((s) => [s.diagnostics], () => monaco.editor.getModels().forEach(
 // ------------------------------------------------------------------- start
 
 monaco.languages.register({ id: "python", extensions: [".pyi"] });
-for (const [language, server] of Object.entries(SERVER_OF)) {
-  monaco.languages.registerCompletionItemProvider(language, completion(server));
-  monaco.languages.registerHoverProvider(language, hover);
-  monaco.languages.registerSignatureHelpProvider(language, signature);
-  monaco.languages.registerDefinitionProvider(language, definition);
-  monaco.languages.registerReferenceProvider(language, references);
-}
+const register = (selector: monaco.languages.LanguageSelector, server: LanguageServerId): monaco.IDisposable[] => [
+  monaco.languages.registerCompletionItemProvider(selector, completion(server)),
+  monaco.languages.registerHoverProvider(selector, hover),
+  monaco.languages.registerSignatureHelpProvider(selector, signature),
+  monaco.languages.registerDefinitionProvider(selector, definition),
+  monaco.languages.registerReferenceProvider(selector, references),
+];
+for (const [language, server] of Object.entries(SERVER_OF)) register(language, server);
+
+let own: monaco.IDisposable[] = [];
+let ownNow = "[]";
+store.watch((s) => [s.settings], (settings) => {
+  const servers = settings?.languageServers ?? [];
+  if (JSON.stringify(servers) === ownNow) return;
+  ownNow = JSON.stringify(servers);
+  for (const provider of own) provider.dispose();
+  own = servers.flatMap(({ name, extensions }) => register(extensions.map((one) => ({ scheme: SCHEME, pattern: `**/*${one}` })), name));
+});
 
 /** Places in other files open the way every file does. */
 export function openPlacesWith(open: (path: string, place?: { line: number; column: number }) => Promise<void>): void {

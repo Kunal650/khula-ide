@@ -85,7 +85,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   let rules = { allow: ["npm test"], deny: ["rm -rf *"] };
   let settings = {
     model: { provider: "anthropic", model: "claude-opus-5-6" },
-    savedModels: [{ provider: "anthropic", model: "claude-opus-5-6" }], keyedServers: hasKey ? ["https://api.anthropic.com"] : [], keysPersisted: false,
+    savedModels: [{ provider: "anthropic", model: "claude-opus-5-6" }], keyedServers: hasKey ? ["https://api.anthropic.com"] : [], keysPersisted: false, languageServers: [],
     limits: { spendUsd: null, keepDays: null },
   };
   let git = [
@@ -445,6 +445,8 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     "lsp.open": ({ path, content: text }) => {
       needTrust();
       documents.set(path, text);
+      const own = settings.languageServers.find(({ extensions }) => extensions.some((one) => path.endsWith(one)));
+      if (own) setTimeout(() => { setServer({ server: own.name, state: "ready" }); check(path); }, 30);
       if (/\.ts$/.test(path)) setTimeout(() => { setServer({ server: "typescript", state: "ready" }); check(path); }, 30);
       return null;
     },
@@ -509,6 +511,11 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       : /nope/.test(model) ? { result: "failed", message: `The server answers, but it has no model named "${model}". It has: fast-lite.` }
       : { result: "ok", message: "The server answers and has this model." }),
     "settings.setLimits": (limits) => (settings = { ...settings, limits }),
+    "settings.setLanguageServers": (languageServers) => {
+      if (languageServers.some(({ command }) => command.startsWith("./"))) fail("bad-request", "Give the name of a program on your PATH, or its full path.");
+      servers = [...servers.slice(0, 2), ...languageServers.map(({ name }) => ({ server: name, state: "off" }))];
+      return (settings = { ...settings, languageServers });
+    },
     "settings.countOld": ({ days }) => ({ count: days < 100 ? 3 : 0 }),
     "settings.setKey": ({ provider, baseUrl, key }) => {
       const server = provider === "anthropic" ? "https://api.anthropic.com" : new URL(baseUrl).origin;

@@ -1,6 +1,7 @@
 import { z } from "zod";
-import type { EditHook, Limits, McpServerConfig, Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
+import type { EditHook, LanguageServerConfig, Limits, McpServerConfig, Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
 import { splitCommand } from "./agent/hooks.ts";
+import { BUILT_IN_EXTENSIONS } from "./lsp/languages.ts";
 
 const none = z.object({});
 const filePath = z.string().max(4096);
@@ -54,16 +55,30 @@ function isSafeUrl(value: string): boolean {
 /** Headers that the MCP client or HTTP itself sets. */
 const RESERVED_HEADER = /^(mcp-.*|host|connection|content-.*|accept|transfer-encoding|te|trailer|upgrade|keep-alive|expect|last-event-id)$/i;
 
+/** By name it is looked up on the PATH. A relative path would be one in the open project, which must not provide the program. */
+const program = z.string().trim().min(1, "Give the program to run.").max(4096).refine(noNul, "The program contains an invalid character.")
+  .refine((value) => !/[\\/]/.test(value) || /^([\\/]|[A-Za-z]:[\\/])/.test(value), "Give the name of a program on your PATH, or its full path.");
+const programArgs = z.array(z.string().max(10_000).refine(noNul, "An argument contains an invalid character.")).max(200);
+
+export const languageServersSchema: z.ZodType<LanguageServerConfig[]> = z.array(z.object({
+  name: z.string().trim().regex(/^[A-Za-z][A-Za-z0-9 +#._-]{0,31}$/, "Use a name of up to 32 letters, digits and spaces that starts with a letter.")
+    .refine((name) => !/^(typescript|python|constructor)$/i.test(name), "This name is taken by Khula itself."),
+  extensions: z.array(z.string().trim().toLowerCase().regex(/^\.[a-z0-9_+-]{1,16}$/, "Write file endings such as .go or .rs.")
+    .refine((one) => !BUILT_IN_EXTENSIONS.has(one), "TypeScript, JavaScript and Python files have a language server already.")).min(1, "Give at least one file ending.").max(30),
+  command: program,
+  args: programArgs,
+})).max(30)
+  .refine((all) => new Set(all.map(({ name }) => name.toLowerCase())).size === all.length, "Two language servers have the same name.")
+  .refine((all) => new Set(all.flatMap(({ extensions }) => extensions)).size === all.flatMap(({ extensions }) => extensions).length, "Two language servers have the same file ending.");
+
 export const mcpServerSchema: z.ZodType<McpServerConfig> = z.discriminatedUnion("transport", [
   z.object({
     name: serverName,
     enabled: z.boolean(),
     secretNames: z.array(z.string().max(200).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Not a valid name for an environment variable.")).max(50),
     transport: z.literal("stdio"),
-    command: z.string().trim().min(1, "Give the program to run.").max(4096).refine(noNul, "The program contains an invalid character.")
-      // It would be looked up in the open project, which must not provide the program.
-      .refine((value) => !/[\\/]/.test(value) || /^([\\/]|[A-Za-z]:[\\/])/.test(value), "Give the name of a program on your PATH, or its full path."),
-    args: z.array(z.string().max(10_000).refine(noNul, "An argument contains an invalid character.")).max(200),
+    command: program,
+    args: programArgs,
   }),
   z.object({
     name: serverName,
@@ -175,6 +190,7 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "settings.forgetModel": modelConfigSchema,
   "settings.checkModel": modelConfigSchema,
   "settings.setLimits": limitsSchema,
+  "settings.setLanguageServers": languageServersSchema,
   "settings.countOld": z.object({ days }),
   "settings.models": z.object({ provider, baseUrl }),
   // Visible ASCII only: the key ends up in an HTTP header.

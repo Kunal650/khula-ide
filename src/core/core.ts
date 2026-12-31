@@ -129,7 +129,7 @@ export class Core {
         },
       });
       const language = new LanguageService({
-        root, childEnv, emit: this.#options.hub.emit, normalise: (path) => next.files.guard.normalise(path),
+        root, childEnv, own: this.#options.state.languageServers, emit: this.#options.hub.emit, normalise: (path) => next.files.guard.normalise(path),
       });
       try {
         await this.#stopWork();
@@ -141,6 +141,7 @@ export class Core {
       this.#language?.stop(); // Again: a window may just have opened a file.
       this.#project = next;
       this.#language = language;
+      language.configure(this.#options.state.languageServers); // They may have changed while the last project closed.
       this.#drafts = new Drafts(this.#options.state.dataDir, root);
       this.#options.onProjectOpened?.(root);
       // Only a convenience: the folder is open, whether or not this can be saved.
@@ -191,7 +192,7 @@ export class Core {
 
   #settings(): Settings {
     const { state, keys } = this.#options;
-    return { model: state.model, savedModels: [...state.savedModels], keyedServers: keys.servers(), keysPersisted: keys.persisted, limits: state.limits };
+    return { model: state.model, savedModels: [...state.savedModels], keyedServers: keys.servers(), keysPersisted: keys.persisted, limits: state.limits, languageServers: [...state.languageServers] };
   }
 
   readonly #handlers: Handlers = {
@@ -379,6 +380,11 @@ export class Core {
     "settings.setLimits": async (limits) => {
       await this.#options.state.setLimits(limits);
       await this.#deleteOld();
+      return this.#settings();
+    },
+    "settings.setLanguageServers": async (servers) => {
+      await this.#options.state.setLanguageServers(servers);
+      this.#language?.configure(this.#options.state.languageServers);
       return this.#settings();
     },
     "settings.countOld": async ({ days }) => ({ count: await this.#agent.oldSessions(days, false) }),

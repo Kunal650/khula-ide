@@ -1,8 +1,8 @@
 /** A local MCP server: a child process that speaks JSON lines on stdin and stdout. */
-import { type ChildProcessByStdio, spawn, spawnSync } from "node:child_process";
+import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { type JSONRPCMessage, parseJSONRPCMessage, serializeMessage, type Transport } from "@modelcontextprotocol/client";
-import crossSpawn from "cross-spawn";
+import { endTree, running, signalGroup, startProgram, WINDOWS } from "../process-tree.ts";
 import { MAX_MESSAGE, type ServerLink } from "./link.ts";
 
 /** Output between two messages that is not a message, such as stray logging. */
@@ -26,36 +26,6 @@ function tail(kept: string, chunk: Buffer): string {
   const all = kept + chunk.toString("utf8");
   // From the start of a word: half of a secret would not be recognised as one.
   return all.length <= STDERR_KEPT ? all : all.slice(-STDERR_KEPT).replace(/^\S+/, "");
-}
-
-const WINDOWS = process.platform === "win32";
-
-/** Servers that must not outlive the core, even when it ends in a hurry. */
-const running = new Set<number>();
-process.on("exit", () => {
-  for (const pid of running) {
-    if (WINDOWS) spawnSync("taskkill", taskkill(pid), { stdio: "ignore", windowsHide: true });
-    else signalGroup(pid, "SIGKILL");
-  }
-});
-
-function signalGroup(pid: number, signal: NodeJS.Signals): void {
-  try {
-    process.kill(-pid, signal);
-  } catch {
-    // The group is already gone.
-  }
-}
-
-const taskkill = (pid: number) => ["/pid", String(pid), "/T", "/F"];
-
-/** Windows has no process groups, and finds children only while their parent runs: end all at once. */
-function endTree(pid: number): Promise<void> {
-  return new Promise((resolve) => {
-    spawn("taskkill", taskkill(pid), { stdio: "ignore", windowsHide: true })
-      .on("error", () => resolve())
-      .on("exit", () => resolve());
-  });
 }
 
 /**
@@ -96,13 +66,8 @@ class LocalServer implements ServerLink, Transport {
     if (this.#child || this.#closed) return Promise.reject(new Error("The server was already started."));
     const { command, args, cwd, env } = this.#options;
     return new Promise((resolve, reject) => {
-      // On Windows this finds npx.cmd and the like, and quotes their arguments for cmd.exe.
-      const start = WINDOWS ? crossSpawn : spawn;
-      const child = start(command, args, {
-        cwd, env, shell: false, detached: !WINDOWS, windowsHide: true, stdio: ["pipe", "pipe", "pipe"],
-      }) as ChildProcessByStdio<Writable, Readable, Readable>;
+      const child = startProgram(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] }) as ChildProcessByStdio<Writable, Readable, Readable>;
       this.#child = child;
-      if (child.pid !== undefined) running.add(child.pid);
       this.#exited = new Promise((done) => {
         child.on("exit", (code, signal) => {
           if (!this.#stopping) this.#ending ??= `The program ended (${signal ? `signal ${signal}` : `exit code ${code}`}).`;

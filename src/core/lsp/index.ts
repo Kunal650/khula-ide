@@ -2,7 +2,7 @@ import { lstat } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import {
-  type CompletionItem, CoreError, type Diagnostic, type LanguageServerId, type LanguageServerStatus,
+  type CompletionItem, CoreError, type Diagnostic, type LanguageServerConfig, type LanguageServerId, type LanguageServerStatus,
   type Location, type Position, type Range, type SignatureHelp, type TextEdit,
 } from "../../shared/protocol.ts";
 import type { Client } from "../clients.ts";
@@ -11,7 +11,7 @@ import { applyEdits } from "../workspace/edits.ts";
 import { completions, typedBefore } from "./completion.ts";
 import { isObj, toDiagnostics, toHover, toLocations, toSignatureHelp, toTextEdits, toWorkspaceEdit } from "./convert.ts";
 import { languageOf } from "./languages.ts";
-import { LanguageServer, SERVER_LIMITS, type ServerLimits, type ServerOptions } from "./server.ts";
+import { LanguageServer, SERVER_LIMITS, titleOf, type ServerLimits, type ServerOptions } from "./server.ts";
 import { Uris } from "./uris.ts";
 
 /** Larger files are open in the editor, but language servers do not get them. */
@@ -29,11 +29,11 @@ const CHECK_RETRY_MS = 200;
 const MAX_MISSED_CHECKS = 2;
 const CHECK_PAUSE_MS = 120_000;
 
-const IDS: LanguageServerId[] = ["typescript", "python"];
+const BUILT_IN: LanguageServerId[] = ["typescript", "python"];
 /** After one of these changed, installed packages did too, which the watcher does not see on Linux. */
 const LOCK_FILES = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/;
 /** Source files, their settings, and names that may be folders. Not the log of some program. */
-const RELEVANT = /(\.([cm]?[jt]sx?|json|pyi?|pyw|toml|cfg|ini)|(^|\/)[^./]+)$/i;
+const RELEVANT = /(\.([cm]?[jt]sx?|json|pyi?|pyw|toml|cfg|ini|mod|work|gradle|xml|csproj|cmake)|(^|\/)[^./]+)$/i;
 
 export interface Timeouts {
   completion: number;
@@ -54,6 +54,8 @@ export interface LanguageServiceOptions {
   normalise: (path: string) => string;
   emit: Emit;
   childEnv: () => NodeJS.ProcessEnv;
+  /** Those that the person added. */
+  own?: readonly LanguageServerConfig[];
   find?: ServerOptions["find"];
   limits?: Partial<ServerLimits>;
   timeouts?: Partial<Timeouts>;
@@ -93,6 +95,7 @@ export class LanguageService {
   readonly #uris: Uris;
   readonly #timeouts: Timeouts;
   readonly #sides: Map<LanguageServerId, Side>;
+  #own: readonly LanguageServerConfig[] = [];
   /** Questions that a newer one of the same client replaces. */
   readonly #asking = new Map<Client, Map<string, AbortController>>();
   /** Files that the servers have been told about. */
@@ -105,7 +108,19 @@ export class LanguageService {
     this.#options = options;
     this.#uris = new Uris(options.root);
     this.#timeouts = { ...TIMEOUTS, ...options.timeouts };
-    this.#sides = new Map(IDS.map((id) => [id, this.#side(id)]));
+    this.#sides = new Map(BUILT_IN.map((id) => [id, this.#side(id)]));
+    this.configure(options.own ?? []);
+  }
+
+  /** Ends the servers that were taken away or changed. Windows open their files again. */
+  configure(own: readonly LanguageServerConfig[]): void {
+    const same = (one: LanguageServerConfig): boolean => own.some((other) => JSON.stringify(other) === JSON.stringify(one));
+    for (const { name } of this.#own.filter((one) => !same(one))) {
+      this.#stopSide(this.#sides.get(name)!);
+      this.#sides.delete(name);
+    }
+    this.#own = own;
+    for (const one of own) if (!this.#sides.has(one.name)) this.#sides.set(one.name, this.#side(one.name, one));
   }
 
   status(): LanguageServerStatus[] {
@@ -116,7 +131,7 @@ export class LanguageService {
 
   open(client: Client, input: string, text: string): void {
     const file = this.#options.normalise(input);
-    const language = languageOf(file);
+    const language = languageOf(file, this.#own);
     if (!language) return;
     const side = this.#sides.get(language.server)!;
     let doc = side.documents.get(file);
@@ -202,7 +217,7 @@ export class LanguageService {
    */
   check(input: string): TypeCheck | null {
     const file = this.#options.normalise(input);
-    const language = languageOf(file);
+    const language = languageOf(file, this.#own);
     if (!language || Date.now() < this.#noChecksUntil) return null;
     const side = this.#sides.get(language.server)!;
     const client: Client = { send: () => {}, congested: () => false, closed: false };
@@ -266,19 +281,24 @@ export class LanguageService {
     return undefined;
   }
 
-  /** Null when the server of this file does not format, as Pyright. */
+  /** Null when the server of this file does not format, as Pyright, or cannot run. */
   async format(client: Client, input: string, content: string, options: { tabSize: number; insertSpaces: boolean }): Promise<{ content: string; by: string } | null> {
     const file = this.#options.normalise(input);
-    if (languageOf(file)?.server !== "typescript") return null;
+    const language = languageOf(file, this.#own);
+    if (!language || language.server === "python") return null;
     this.change(client, file, content);
+    if (language.server !== "typescript") {
+      const { server } = this.#sides.get(language.server)!;
+      if (!await server.untilReady(AbortSignal.timeout(this.#timeouts.definition)) || !server.formats) return null;
+    }
     const found = this.#find(file);
     if (!found || (found.side.server.ready && !found.doc.sent)) return null;
     const answer = await found.side.server.request("textDocument/formatting",
       { textDocument: { uri: this.#uris.toUri(file) }, options: { ...options, trimTrailingWhitespace: true } }, this.#timeouts.definition);
     const edits = answer === null ? [] : toTextEdits(answer);
     const result = edits && applyEdits(content, edits);
-    if (result === null) throw new CoreError("failed", "TypeScript support gave no usable answer.");
-    return { content: result, by: "TypeScript" };
+    if (result === null) throw new CoreError("failed", `${titleOf(language.server)} support gave no usable answer.`);
+    return { content: result, by: titleOf(language.server) };
   }
 
   /** Paths that changed on disk, from the watcher. "" means that anything may have. */
@@ -290,7 +310,7 @@ export class LanguageService {
       for (const { server } of running) server.restart();
       return;
     }
-    const relevant = paths.filter((file) => RELEVANT.test(file));
+    const relevant = paths.filter((file) => RELEVANT.test(file) || languageOf(file, this.#own));
     if (relevant.length === 0) return;
     this.#changes = this.#changes.then(async () => {
       const changes = await Promise.all(relevant.map(async (file) => ({ uri: this.#uris.toUri(file), type: await this.#changeOf(file) })));
@@ -306,28 +326,30 @@ export class LanguageService {
     for (const asking of this.#asking.values()) for (const controller of asking.values()) controller.abort();
     this.#asking.clear();
     this.#known.clear();
-    for (const side of this.#sides.values()) {
-      if (side.timer) clearTimeout(side.timer);
-      side.timer = null;
-      side.pulling?.abort();
-      side.documents.clear();
-      side.waiting.clear();
-      side.pushed.clear();
-      side.pulled.clear();
-      side.judged.clear();
-      for (const file of [...side.told.keys()]) this.#tell(side, file);
-      side.server.stop();
-    }
+    for (const side of this.#sides.values()) this.#stopSide(side);
+  }
+
+  #stopSide(side: Side): void {
+    if (side.timer) clearTimeout(side.timer);
+    side.timer = null;
+    side.pulling?.abort();
+    side.documents.clear();
+    side.waiting.clear();
+    side.pushed.clear();
+    side.pulled.clear();
+    side.judged.clear();
+    for (const file of [...side.told.keys()]) this.#tell(side, file);
+    side.server.stop();
   }
 
   // ------------------------------------------------------------- documents
 
-  #side(id: LanguageServerId): Side {
+  #side(id: LanguageServerId, own?: LanguageServerConfig): Side {
     const { root, childEnv, emit, find, limits } = this.#options;
     const side: Side = {
       documents: new Map(), pushed: new Map(), pulled: new Map(), judged: new Map(), told: new Map(), waiting: new Set(), timer: null, pulling: null,
       server: new LanguageServer({
-        id, root, uris: this.#uris, childEnv, limits: { ...SERVER_LIMITS, ...limits }, ...(find && { find }),
+        id, root, uris: this.#uris, childEnv, limits: { ...SERVER_LIMITS, ...limits }, ...(find && { find }), ...(own && { own }),
         onStatus: (status) => {
           emit("lsp.status", status);
           if (status.state !== "failed") return;
@@ -362,7 +384,7 @@ export class LanguageService {
 
   #find(input: string): { side: Side; doc: Document } | null {
     const file = this.#options.normalise(input);
-    const language = languageOf(file);
+    const language = languageOf(file, this.#own);
     if (!language) return null;
     const side = this.#sides.get(language.server)!;
     const doc = side.documents.get(file);
