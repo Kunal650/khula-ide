@@ -8,7 +8,7 @@ import path from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import type { SearchMatch, TextEdit } from "../../shared/protocol.ts";
 import { fuzzyRank } from "./fuzzy.ts";
-import { isSecretFile } from "./secret-files.ts";
+import { isSecretFile } from "../../shared/secret-files.ts";
 import type { SearchJob, SearchReply, SearchWorkerData } from "./search.ts";
 import { readRegular, walkFiles } from "./walk.ts";
 

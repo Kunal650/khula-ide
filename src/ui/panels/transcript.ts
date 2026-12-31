@@ -1,7 +1,8 @@
 /** The conversation: messages, tool steps and notices, updated one item at a time. */
-import type { SentImage, TranscriptItem } from "../../shared/protocol.ts";
+import type { NewFile, SentImage, TranscriptItem } from "../../shared/protocol.ts";
 import { fill, h, perFrame } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
+import { lengthOf } from "../lib/attach.ts";
 import { dataUrl } from "../lib/images.ts";
 import { renderMarkdown } from "../lib/markdown.ts";
 import { label } from "../lib/visible.ts";
@@ -62,10 +63,19 @@ function toolElement(item: ToolItem, previous?: HTMLElement): HTMLElement {
   return row;
 }
 
+/** The whole text is there, since all of it went to the model. */
+function fileElement(file: NewFile): HTMLElement {
+  const detail = h("div");
+  const row = h("details", { class: "sent-file" },
+    h("summary", null, icon("file", 14), h("span", null, label(file.name)), h("small", null, lengthOf(file))), detail);
+  row.addEventListener("toggle", () => { if (row.open && !detail.firstChild) detail.append(h("pre", { tabindex: "0" }, label(file.text))); });
+  return row;
+}
+
 function elementFor(item: TranscriptItem, previous?: HTMLElement): HTMLElement {
   switch (item.type) {
     case "user":
-      return h("article", { class: "message message-user", "aria-label": "You" }, h("div", null, item.images ? h("span", { class: "sent-images" }, item.images.map(picture)) : null, label(item.text),
+      return h("article", { class: "message message-user", "aria-label": "You" }, h("div", null, item.images ? h("span", { class: "sent-images" }, item.images.map(picture)) : null, item.files?.map(fileElement), label(item.text),
         item.waiting ? h("small", { class: "message-waiting" }, "The agent reads this before its next step") : null));
     case "assistant": return messageElement(item);
     case "tool": return toolElement(item, previous);

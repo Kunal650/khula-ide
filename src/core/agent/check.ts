@@ -1,6 +1,6 @@
 /** Tells the model which errors its edit brought, by asking the language server and not by running a command. */
 import type { Diagnostic } from "../../shared/protocol.ts";
-import { holdsPrivateKey, isSecretFile } from "../workspace/secret-files.ts";
+import { holdsPrivateKey, isSecretFile } from "../../shared/secret-files.ts";
 import type { ActionHost, Outcome } from "./actions.ts";
 
 /** An edit waits this long at most, once before and once after it is saved. */

@@ -84,6 +84,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   let settings = {
     model: { provider: "anthropic", model: "claude-opus-5-6" },
     savedModels: [{ provider: "anthropic", model: "claude-opus-5-6" }], keyedServers: hasKey ? ["https://api.anthropic.com"] : [], keysPersisted: false,
+    limits: { spendUsd: null, keepDays: null },
   };
   let git = [
     { path: "src/tax.ts", index: "M", worktree: " " },
@@ -231,6 +232,10 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       s.processes = [{ id: "p1", command: "npm run dev", startedAt: now() }];
       started("done", "Listening on http://localhost:5173\n\nProcess p1 is running.");
       await say(s, "The server runs.");
+    } else if (/spend/.test(text)) {
+      const go = await ask(s, { kind: "spending", spentUsd: 1.234, limitUsd: 1 });
+      if (go?.decision === "allow") await say(s, "Going on.");
+      else put(s, { type: "notice", id: randomUUID(), level: "info", text: "Stopped at your spending limit.", at: now() });
     } else if (/keep quiet/.test(text)) {
       // As the real agent does while a tool waits for an answer: it runs, and writes nothing.
       while (s.running) await sleep(20);
@@ -489,6 +494,8 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       : provider === "anthropic" && !settings.keyedServers.length ? { result: "failed", message: "Anthropic asks for an API key. Enter it below." }
       : /nope/.test(model) ? { result: "failed", message: `The server answers, but it has no model named "${model}". It has: fast-lite.` }
       : { result: "ok", message: "The server answers and has this model." }),
+    "settings.setLimits": (limits) => (settings = { ...settings, limits }),
+    "settings.countOld": ({ days }) => ({ count: days < 100 ? 3 : 0 }),
     "settings.setKey": ({ provider, baseUrl, key }) => {
       const server = provider === "anthropic" ? "https://api.anthropic.com" : new URL(baseUrl).origin;
       const others = settings.keyedServers.filter((other) => other !== server);
@@ -503,10 +510,10 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     "session.delete": ({ id }) => { sessions.delete(id); return null; },
     "session.setMode": ({ id, mode }) => { session(id).mode = mode; sendStatus(session(id)); return null; },
     "session.image": ({ image }) => images.get(image) ?? fail("not-found", "This image is gone."),
-    "session.send": ({ id, text, images: added = [] }) => {
+    "session.send": ({ id, text, images: added = [], files: sentFiles }) => {
       const s = session(id);
       const sent = added.map((image) => { const key = randomUUID(); images.set(key, image); return { id: key, type: image.type }; });
-      const extra = sent.length ? { images: sent } : {};
+      const extra = { ...(sent.length && { images: sent }), ...(sentFiles && { files: sentFiles }) };
       if (s.running) {
         const item = { type: "user", id: randomUUID(), text, ...extra, at: now(), waiting: true };
         put(s, item);

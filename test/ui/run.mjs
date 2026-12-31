@@ -551,6 +551,56 @@ await flow("images go with a message, and a notification tells of a question", {
   await shoot(page, "images-sent");
 });
 
+await flow("text files go with a message", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  const add = (name, content) => page.locator(".composer input[type=file]").setInputFiles({ name, mimeType: "", buffer: Buffer.from(content) });
+  await add("report.pdf", "%PDF\0\x01");
+  await page.getByText("report.pdf is not a text file.").first().waitFor();
+  await add("notes.txt", "first\nsecond\u200b <b>x</b>\n");
+  const chosen = page.getByRole("group", { name: "Attached to this message" });
+  await chosen.getByText("2 lines").waitFor();
+  await add(".env", "TOKEN=1");
+  await button(page, "Leave it out").click();
+  assert.equal(await chosen.getByText(".env").count(), 0);
+  await add("old.log", "x");
+  await button(page, "Remove old.log").click();
+  await add("data.csv", "a,b");
+  await chosen.getByText("data.csv").waitFor();
+  await shoot(page, "files-attached");
+  await send(page, "Please talk about these");
+  await until(() => mock.lastCall("session.send"), "it is sent");
+  assert.deepEqual(mock.lastCall("session.send").files, [{ name: "notes.txt", text: "first\nsecond\u200b <b>x</b>\n" }, { name: "data.csv", text: "a,b" }]);
+  await until(async () => !(await chosen.isVisible()), "nothing stays attached");
+  await page.getByRole("log").getByText("notes.txt").click();
+  await page.getByRole("log").getByText("ZERO WIDTH SPACE").waitFor();
+  assert.equal(await page.getByRole("log").locator("pre b").count(), 0);
+  await shoot(page, "files-sent");
+});
+
+await flow("limits: spending and old sessions", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await page.keyboard.press("Control+,");
+  await page.getByLabel("Ask me when a session has cost, in US dollars").fill("1.5");
+  await page.getByLabel("Delete sessions not used for, in days").fill("30");
+  await button(page, "Save limits").click();
+  await page.getByRole("alertdialog", { name: "Delete 3 sessions now?" }).waitFor();
+  await shoot(page, "limits");
+  await button(page, "Cancel").click();
+  assert.equal(mock.lastCall("settings.setLimits"), undefined);
+  await button(page, "Save limits").click();
+  await button(page, "Delete and save").click();
+  await page.getByText("Limits saved.").first().waitFor();
+  assert.deepEqual(mock.lastCall("settings.setLimits"), { spendUsd: 1.5, keepDays: 30 });
+  await page.keyboard.press("Escape");
+  await send(page, "spend a lot");
+  const card = page.getByRole("region", { name: "Go on spending?" });
+  await card.getByText("$1.23").waitFor();
+  await shoot(page, "spending");
+  await card.getByRole("button", { name: "Go on" }).click();
+  await page.getByRole("log").getByText("Going on.").waitFor();
+  assert.deepEqual(mock.lastCall("session.reply").reply, { decision: "allow" });
+});
+
 await flow("first start: connect a model, then the sample project", { mock: { hasKey: false } }, async (page, mock) => {
   await page.getByRole("heading", { name: "1. Connect an AI model" }).waitFor();
   await shoot(page, "setup-start");

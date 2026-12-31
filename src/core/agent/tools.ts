@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { Workspace } from "../interfaces.ts";
 import { CoreError } from "../../shared/protocol.ts";
 import type { ToolSpec } from "../providers/types.ts";
-import { isSecretFile } from "../workspace/secret-files.ts";
+import { isSecretFile } from "../../shared/secret-files.ts";
 import { MAX_TIMEOUT_S, DEFAULT_TIMEOUT_S } from "./command.ts";
 
 const MAX_OUTPUT = 60_000;

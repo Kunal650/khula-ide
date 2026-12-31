@@ -104,6 +104,15 @@ export interface Settings {
   keyedServers: string[];
   /** True when keys are kept in the OS keychain (desktop), false when memory only. */
   keysPersisted: boolean;
+  limits: Limits;
+}
+
+/** Set by the person, for all projects. null: no limit. */
+export interface Limits {
+  /** The agent stops and asks when a session has cost this much, and again after each further amount like it. */
+  spendUsd: number | null;
+  /** Sessions that were not used for this many days are deleted. */
+  keepDays: number | null;
 }
 
 /** "unknown": the server answered, but not in a way that settles it. */
@@ -163,6 +172,8 @@ export type PermissionRequest = { id: string; sessionId: string } & (
   /** `keepsRunning`: it goes on after the agent's step, until someone stops it or the session is closed. */
   | { kind: "command"; command: string; reason: string; keepsRunning?: boolean }
   | { kind: "plan"; plan: string }
+  /** The session has reached the person's spending limit. Going on allows `limitUsd` more. */
+  | { kind: "spending"; spentUsd: number; limitUsd: number }
   /** A file that usually holds passwords or keys. Its content would go to `server`. */
   | { kind: "read"; path: string; reason: "name" | "private-key"; server: string }
   | {
@@ -190,6 +201,11 @@ export interface NewImage {
   /** Base64. */
   data: string;
 }
+/** A text file from anywhere on the person's computer, as it was when it was attached. */
+export interface NewFile {
+  name: string;
+  text: string;
+}
 /** An image that belongs to a session. Its content comes from session.image. */
 export interface SentImage {
   id: string;
@@ -205,6 +221,7 @@ export type TranscriptItem =
       /** Sent while the agent worked, and not read by it yet. */
       waiting?: boolean;
       images?: SentImage[];
+      files?: NewFile[];
     }
   | { type: "assistant"; id: string; text: string; at: string }
   | {
@@ -465,6 +482,10 @@ export interface Methods {
   "settings.checkModel": [ModelConfig, ModelCheck];
   /** Asks the model server, with the stored key, which models it has. */
   "settings.models": [{ provider: ProviderId; baseUrl?: string }, string[]];
+  /** Deletes sessions at once when `keepDays` asks for it. */
+  "settings.setLimits": [Limits, Settings];
+  /** How many sessions, of all projects, such a `keepDays` would delete now. */
+  "settings.countOld": [{ days: number }, { count: number }];
   /** The key is for the server at this address only. An empty key removes the stored one. */
   "settings.setKey": [{ provider: ProviderId; baseUrl?: string; key: string }, Settings];
 
@@ -474,8 +495,8 @@ export interface Methods {
   "session.delete": [{ id: string }, null];
   "session.setMode": [{ id: string; mode: AgentMode }, null];
   /** Returns at once; progress arrives as events. While the agent works, it reads the message before its next step. */
-  /** The text may be empty when there are images. */
-  "session.send": [{ id: string; text: string; images?: NewImage[] }, null];
+  /** The text may be empty when something is attached. */
+  "session.send": [{ id: string; text: string; images?: NewImage[]; files?: NewFile[] }, null];
   "session.image": [{ id: string; image: string }, NewImage];
   /** Ends the turn. Processes that keep running are not part of it. */
   "session.stop": [{ id: string }, null];

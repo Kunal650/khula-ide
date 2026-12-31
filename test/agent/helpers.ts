@@ -11,7 +11,7 @@ import type {
 } from "../../src/core/providers/types.ts";
 import {
   CoreError,
-  type EventName, type ModelConfig, type PermissionReply, type PermissionRequest, type ProjectInfo, type SessionState,
+  type EventName, type Limits, type ModelConfig, type PermissionReply, type PermissionRequest, type ProjectInfo, type SessionState,
 } from "../../src/shared/protocol.ts";
 
 const cleanups: (() => Promise<void> | void)[] = [];
@@ -126,6 +126,7 @@ export interface Harness {
   project: ProjectInfo;
   model: ModelConfig;
   keys: Record<string, string>;
+  limits: Limits;
   /** Stands in for the MCP servers. `calls` is what they received. */
   mcp: {
     tools: McpTool[];
@@ -176,6 +177,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     project: { root, name: "project", trusted: options.trusted ?? true, tooWide: null, instructionsFile: null, rules: { allow: [], deny: [] } },
     model: { provider: "openai-compatible", model: "fake-model", baseUrl: "http://fake.test/v1" },
     keys: {},
+    limits: { spendUsd: null, keepDays: null },
     mcp: { tools: [], late: [], calls: [], answer: async () => ({ text: "server says hi", isError: false }) },
     checkFile: () => null,
     provider,
@@ -186,6 +188,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     emit: (event, data) => void h.events.push({ event, data }),
     secrets: { get: ({ provider }) => h.keys[provider], values: () => Object.values(h.keys) },
     getModel: () => h.model,
+    getLimits: () => h.limits,
     getProject: () => h.project,
     getWorkspace: () => workspace,
     addAllowRule: async (pattern) => void h.project.rules.allow.push(pattern),

@@ -10,7 +10,7 @@ import { DEFAULT_TIMEOUT_S, runCommand } from "./command.ts";
 import { applyHunks, diffHunks, hunkText, replaceOnce, resolveForWrite } from "./edits.ts";
 import { canSaveAsRule, deniedBy, isAllowed, isMcpAllowed, mcpDeniedBy, mcpRule } from "./rules.ts";
 import { checkEdit } from "./check.ts";
-import { holdsPrivateKey, isSecretFile } from "../workspace/secret-files.ts";
+import { holdsPrivateKey, isSecretFile } from "../../shared/secret-files.ts";
 import type { Processes, Reading } from "./processes.ts";
 import { numbered, type ToolInput } from "./tools.ts";
 

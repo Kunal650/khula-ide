@@ -3,7 +3,7 @@ import { symlinkSync } from "node:fs";
 import { expect, onTestFinished, test } from "vitest";
 import { ProjectFiles } from "../../src/core/workspace/files.ts";
 import { fuzzyRank } from "../../src/core/workspace/fuzzy.ts";
-import { isSecretFile } from "../../src/core/workspace/secret-files.ts";
+import { isSecretFile } from "../../src/shared/secret-files.ts";
 import { put, tempDir } from "./helpers.ts";
 
 function open(files: Record<string, string>) {

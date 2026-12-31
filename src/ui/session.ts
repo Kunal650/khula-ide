@@ -1,5 +1,5 @@
 /** The open agent session: loads it, applies core events, sends the person's actions. */
-import type { AgentMode, NewImage, PermissionReply, SessionState, TranscriptItem } from "../shared/protocol.ts";
+import type { AgentMode, NewFile, NewImage, PermissionReply, SessionState, TranscriptItem } from "../shared/protocol.ts";
 import { errorCode, rpc } from "./lib/rpc.ts";
 import { notify } from "./lib/notify.ts";
 import { load, save } from "./lib/storage.ts";
@@ -87,7 +87,7 @@ export async function stopProcess(process: string): Promise<void> {
 }
 
 /** Returns false when the message was not accepted, so the composer keeps the text. */
-export async function send(text: string, images: NewImage[] = []): Promise<boolean> {
+export async function send(text: string, images: NewImage[] = [], files: NewFile[] = []): Promise<boolean> {
   await trustChange.saved;
   try {
     let id = store.state.session?.id;
@@ -101,7 +101,7 @@ export async function send(text: string, images: NewImage[] = []): Promise<boole
       }
       show(created);
     }
-    await rpc.call("session.send", { id, text, ...(images.length > 0 && { images }) });
+    await rpc.call("session.send", { id, text, ...(images.length > 0 && { images }), ...(files.length > 0 && { files }) });
     return true;
   } catch (error) {
     toastError(error);
@@ -159,7 +159,7 @@ function put(item: TranscriptItem): void {
   speakFinished(!store.state.session?.running);
 }
 
-const REQUEST_NAMES = { edit: "a file change", command: "a command", plan: "a plan", mcp: "the use of an MCP tool", read: "a file that may hold passwords" } as const;
+const REQUEST_NAMES = { edit: "a file change", command: "a command", plan: "a plan", mcp: "the use of an MCP tool", read: "a file that may hold passwords", spending: "spending more than your limit" } as const;
 
 export function listenToSession(): void {
   rpc.on("session.item", ({ sessionId, item }) => {

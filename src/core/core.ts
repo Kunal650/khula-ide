@@ -16,6 +16,8 @@ import type { KeyRing } from "./secrets.ts";
 import type { StateStore } from "./state.ts";
 import { NO_REPO, Terminals } from "./workspace/index.ts";
 
+const DAY_MS = 86_400_000;
+
 export interface CoreOptions {
   state: StateStore;
   keys: KeyRing;
@@ -56,6 +58,7 @@ export class Core {
       emit: options.hub.emit,
       secrets: options.keys,
       getModel: () => options.state.model,
+      getLimits: () => options.state.limits,
       getProject: () => this.#project?.info() ?? null,
       getWorkspace: () => this.#project?.files ?? null,
       addAllowRule: async (pattern) => {
@@ -68,6 +71,14 @@ export class Core {
       checkFile: (path) => (this.#project?.trusted ? this.#language?.check(path) ?? null : null),
       childEnv,
     });
+    void this.#deleteOld();
+    setInterval(() => void this.#deleteOld(), DAY_MS / 2).unref();
+  }
+
+  async #deleteOld(): Promise<void> {
+    const { keepDays } = this.#options.state.limits;
+    if (keepDays === null) return;
+    await this.#agent.oldSessions(keepDays, true).catch((error: unknown) => console.error("Old sessions could not be deleted.", error));
   }
 
   /** Checks the parameters and runs one method. Throws CoreError for expected failures. */
@@ -167,7 +178,7 @@ export class Core {
 
   #settings(): Settings {
     const { state, keys } = this.#options;
-    return { model: state.model, savedModels: [...state.savedModels], keyedServers: keys.servers(), keysPersisted: keys.persisted };
+    return { model: state.model, savedModels: [...state.savedModels], keyedServers: keys.servers(), keysPersisted: keys.persisted, limits: state.limits };
   }
 
   readonly #handlers: Handlers = {
@@ -326,6 +337,12 @@ export class Core {
       return this.#settings();
     },
     "settings.checkModel": (model) => checkModel(model, this.#options.keys.get(model)),
+    "settings.setLimits": async (limits) => {
+      await this.#options.state.setLimits(limits);
+      await this.#deleteOld();
+      return this.#settings();
+    },
+    "settings.countOld": async ({ days }) => ({ count: await this.#agent.oldSessions(days, false) }),
     "settings.setKey": async ({ provider, baseUrl, key }) => {
       await this.#options.keys.setFor({ provider, ...(baseUrl ? { baseUrl } : {}) }, key);
       return this.#settings();

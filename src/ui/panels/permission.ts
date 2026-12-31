@@ -140,6 +140,20 @@ function readCard(request: Of<"read">): HTMLElement {
   return element;
 }
 
+function spendingCard(request: Of<"spending">): HTMLElement {
+  const money = (amount: number): string => `$${amount.toFixed(2)}`;
+  const element = card({
+    request, icon: "warn", title: "Go on spending?",
+    body: [
+      h("p", { class: "card-reason" }, "This session has cost about ", h("strong", null, money(request.spentUsd)), `, and your limit is ${money(request.limitUsd)}.`),
+      h("p", { class: "card-reason" }, `If you go on, the agent asks again after another ${money(request.limitUsd)}. The costs are Khula\u2019s estimate. What counts is the bill of the provider.`),
+    ],
+    approve: [button("Go on", () => void answer(element, request, { decision: "allow" }), true)],
+    denyLabel: "Stop here", denyPlaceholder: "Something for the agent to know next time? (optional)",
+  });
+  return element;
+}
+
 function planCard(request: Of<"plan">): HTMLElement {
   const text = h("div", { class: "prose plan-text" });
   const draw = (source: boolean): void =>
@@ -256,5 +270,6 @@ export function permissionCard(request: PermissionRequest): HTMLElement {
     case "mcp": return mcpCard(request);
     case "edit": return editCard(request);
     case "read": return readCard(request);
+    case "spending": return spendingCard(request);
   }
 }

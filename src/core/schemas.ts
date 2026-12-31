@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { McpServerConfig, Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
+import type { Limits, McpServerConfig, Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
 
 const none = z.object({});
 const filePath = z.string().max(4096);
@@ -29,6 +29,9 @@ export const modelConfigSchema: z.ZodType<ModelConfig> = z.object({
   baseUrl,
   contextLimit: z.int().min(1000).max(100_000_000).optional(),
 });
+
+const days = z.int().min(1).max(3650);
+export const limitsSchema: z.ZodType<Limits> = z.object({ spendUsd: z.number().min(0.01).max(100_000).nullable(), keepDays: days.nullable() });
 
 const serverName = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,31}$/, "Use 1 to 32 lowercase letters, digits, \"-\" and \"_\", starting with a letter or digit.");
 const noNul = (value: string): boolean => !value.includes("\0");
@@ -158,6 +161,8 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "settings.setModel": modelConfigSchema,
   "settings.forgetModel": modelConfigSchema,
   "settings.checkModel": modelConfigSchema,
+  "settings.setLimits": limitsSchema,
+  "settings.countOld": z.object({ days }),
   "settings.models": z.object({ provider, baseUrl }),
   // Visible ASCII only: the key ends up in an HTTP header.
   "settings.setKey": z.object({ provider, baseUrl, key: z.string().trim().max(2000).regex(/^[\x21-\x7e]*$/, "The key contains invalid characters.") }),
@@ -171,6 +176,7 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
     id, text,
     // Six of the largest still fit into one message of the socket.
     images: z.array(z.object({ type: z.enum(["image/png", "image/jpeg", "image/gif", "image/webp"]), data: z.base64().max(5_000_000) })).max(6).optional(),
+    files: z.array(z.object({ name: z.string().min(1).max(300), text: z.string().max(400_000) })).max(6).optional(),
   }),
   "session.stopProcess": z.object({ id, process: z.string().max(20) }),
   "session.image": z.object({ id, image: id }),

@@ -1,6 +1,6 @@
 /** Seams between the parts of the core. The agent sees only these. */
 import type {
-  Diagnostic, EventName, Events, FileContent, FileEntry, ModelConfig, ProjectInfo, SearchMatch,
+  Diagnostic, EventName, Events, FileContent, FileEntry, Limits, ModelConfig, ProjectInfo, SearchMatch,
 } from "../shared/protocol.ts";
 
 export type Emit = <E extends EventName>(event: E, data: Events[E]) => void;
@@ -42,6 +42,7 @@ export interface AgentDeps {
   emit: Emit;
   secrets: Secrets;
   getModel(): ModelConfig;
+  getLimits(): Limits;
   getProject(): ProjectInfo | null;
   getWorkspace(): Workspace | null;
   /** Adds one command pattern to the user's allow rules for the open project. */
@@ -88,4 +89,6 @@ export type AgentService = {
 } & {
   /** Stops running turns; called when the project changes and on exit. */
   shutdown(): Promise<void>;
+  /** Counts the sessions of all projects that were not used for so many days, and deletes them if asked to. */
+  oldSessions(days: number, remove: boolean): Promise<number>;
 };

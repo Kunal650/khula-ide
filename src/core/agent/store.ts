@@ -1,6 +1,6 @@
 /** Sessions on disk: <dataDir>/sessions/<project-hash>/<id>/ */
 import { createHash, randomBytes } from "node:crypto";
-import { appendFile, mkdir, open, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   CoreError,
@@ -49,6 +49,8 @@ export interface SessionData {
   noImagesAt: string;
   /** Raised to stop sending vendor content the vendor no longer accepts. */
   rawEpoch: number;
+  /** The person agreed to spend up to this much, in US dollars. */
+  spendingAllowed: number;
 
   /** For the activity log: what the current model server has been sent. */
   endpoint: string;
@@ -87,6 +89,7 @@ export function newSession(): SessionData {
     offersPlan: false,
     noImagesAt: "",
     rawEpoch: 0,
+    spendingAllowed: 0,
     endpoint: "",
     filesInHistory: [],
     newFiles: [],
@@ -184,9 +187,26 @@ export async function listSessions(
   return found.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
 }
 
+/** Folders of the sessions of all projects that were last saved so many days ago. */
+export async function findOldSessions(dataDir: string, days: number): Promise<string[]> {
+  const before = Date.now() - days * 86_400_000;
+  const root = path.join(dataDir, "sessions");
+  const folders = async (dir: string, name: RegExp): Promise<string[]> =>
+    (await readdir(dir, { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && name.test(entry.name)).map((entry) => path.join(dir, entry.name));
+  const found: string[] = [];
+  for (const project of await folders(root, /^[0-9a-f]{16}$/)) {
+    for (const dir of await folders(project, ID)) {
+      // Each save writes this file anew, so its date is that of the last use.
+      const saved = await stat(path.join(dir, "session.json")).catch(() => null);
+      if (saved && saved.mtimeMs < before) found.push(dir);
+    }
+  }
+  return found;
+}
+
 function searchableText(data: SessionData): string {
   const parts = data.transcript.map((item) =>
-    item.type === "tool" ? `${item.title}\n${item.output}` : item.text);
+    item.type === "tool" ? `${item.title}\n${item.output}` : item.type === "user" ? [item.text, ...(item.files ?? []).map((file) => file.name)].join("\n") : item.text);
   return [data.title, ...parts].join("\n").toLowerCase();
 }
 

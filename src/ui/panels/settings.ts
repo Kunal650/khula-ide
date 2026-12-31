@@ -8,7 +8,7 @@ import { allowNotifications } from "../lib/notify.ts";
 import { LIMITS, preferences, setPreference } from "../lib/preferences.ts";
 import { rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
-import { openDialog } from "../parts/dialog.ts";
+import { confirmDanger, openDialog } from "../parts/dialog.ts";
 import { toastError } from "../parts/toast.ts";
 import { setTheme, themeChoice } from "../parts/theme.ts";
 import type { ThemeChoice } from "../parts/theme.ts";
@@ -211,6 +211,31 @@ function projectSection(): HTMLElement | null {
       h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save rules"), rules.element)));
 }
 
+function limitsSection(): HTMLElement {
+  const now = store.state.settings?.limits ?? { spendUsd: null, keepDays: null };
+  const spend = h("input", { type: "number", min: 0.01, max: 100_000, step: "any", value: now.spendUsd ?? "", placeholder: "No limit" });
+  const keep = h("input", { type: "number", min: 1, max: 3650, step: 1, value: now.keepDays ?? "", placeholder: "Keep all" });
+  const status = outcome();
+  const save = async (): Promise<void> => {
+    const { limits } = store.state.settings ?? { limits: now };
+    const next = { spendUsd: spend.value ? spend.valueAsNumber : null, keepDays: keep.value ? keep.valueAsNumber : null };
+    let deleted = 0;
+    if (next.keepDays !== null && (limits.keepDays === null || next.keepDays < limits.keepDays)) {
+      try { deleted = (await rpc.call("settings.countOld", { days: next.keepDays })).count; } catch (error) { return toastError(error); }
+      if (deleted && !(await confirmDanger(`Delete ${deleted === 1 ? "1 session" : `${deleted} sessions`} now?`, [
+        h("p", null, `${deleted === 1 ? "It was" : "They were"} not used for ${next.keepDays} ${next.keepDays === 1 ? "day" : "days"} or more. The conversations and their activity logs, of all projects, cannot be brought back. Files of your projects stay as they are.`),
+      ], "Delete and save"))) return;
+    }
+    await status.run(async () => store.set({ settings: await rpc.call("settings.setLimits", next) }), "Limits saved.");
+  };
+  return h("form", { class: "settings-section", onsubmit: (event) => { event.preventDefault(); void save(); } },
+    h("h3", null, "Limits"),
+    h("div", { class: "columns" },
+      field("Ask me when a session has cost, in US dollars", spend, "By Khula\u2019s estimate, and only for models whose price it knows. One request can go past the limit."),
+      field("Delete sessions not used for, in days", keep, "For all projects. Checked when Khula starts and twice a day.")),
+    h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save limits"), status.element));
+}
+
 function looksSection(): HTMLElement {
   const select = h("select", { onchange: () => setTheme(select.value as ThemeChoice) },
     ([["system", "Same as the system"], ["light", "Light"], ["dark", "Dark"]] as const).map(([value, text]) =>
@@ -256,5 +281,5 @@ export function openSettings(): void {
   });
   const model = modelSection(settings, key.show, check.run);
   model.checkSlot.append(check.element);
-  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), projectSection(), editorSection(), looksSection(), updateSection()], onClose: closeMcpSection });
+  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), projectSection(), limitsSection(), editorSection(), looksSection(), updateSection()], onClose: closeMcpSection });
 }

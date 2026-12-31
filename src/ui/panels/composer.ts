@@ -1,11 +1,14 @@
 /** Where the person writes to the agent, and picks how much it may do. */
-import type { AgentMode, NewImage } from "../../shared/protocol.ts";
+import type { AgentMode, NewFile, NewImage } from "../../shared/protocol.ts";
 import { serverOf } from "../../shared/models.ts";
+import { holdsPrivateKey, isSecretFile } from "../../shared/secret-files.ts";
+import { lengthOf, MAX_FILES, readTextFile } from "../lib/attach.ts";
 import { fill, h, rovingKeys } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
 import { dataUrl, isImage, prepareImage } from "../lib/images.ts";
 import { label } from "../lib/visible.ts";
 import { send, setMode, stop } from "../session.ts";
+import { choose } from "../parts/dialog.ts";
 import { attempt, toast } from "../parts/toast.ts";
 import { currentMode, projectSwitched, store } from "../state.ts";
 import { currentReference } from "./editor.ts";
@@ -30,22 +33,50 @@ function grow(): void {
 const MAX_IMAGES = 6;
 /** Sent with the next message. */
 let attached: NewImage[] = [];
+let attachedFiles: NewFile[] = [];
 let preparing = 0;
-const thumbs = h("div", { class: "attached", role: "group", "aria-label": "Attached images", hidden: true });
+const thumbs = h("div", { class: "attached", role: "group", "aria-label": "Attached to this message", hidden: true });
 
 function drawAttached(): void {
-  thumbs.hidden = attached.length === 0;
+  thumbs.hidden = attached.length + attachedFiles.length === 0;
   fill(thumbs, attached.map((image, i) => h("span", { class: "thumb" },
     h("img", { src: dataUrl(image), alt: `Attached image ${i + 1}` }),
     h("button", { type: "button", class: "icon-button", "aria-label": `Remove image ${i + 1}`, title: "Remove", onclick: () => {
       attached = attached.filter((other) => other !== image);
       drawAttached();
       input.focus();
+    } }, icon("close", 12)))), attachedFiles.map((file) => h("span", { class: "file-chip" }, icon("file", 14),
+    h("span", null, label(file.name)), h("small", null, lengthOf(file)),
+    h("button", { type: "button", class: "icon-button", "aria-label": `Remove ${file.name}`, title: "Remove", onclick: () => {
+      attachedFiles = attachedFiles.filter((other) => other !== file);
+      drawAttached();
+      input.focus();
     } }, icon("close", 12)))));
+}
+
+/** What the agent asks before it reads such a file, the person is asked here. */
+const mayAttach = async (file: NewFile): Promise<boolean> => !(isSecretFile(file.name) || holdsPrivateKey(file.text))
+  || (await choose("Attach a file that may hold passwords?", [
+    h("p", null, h("code", { class: "path" }, label(file.name))),
+    h("p", null, "Files like this usually hold passwords or keys. Its whole text would go to the model server and stay in this session."),
+  ], [{ value: "no", label: "Leave it out" }, { value: "yes", label: "Attach it", style: "danger" }])) === "yes";
+
+async function attachFile(file: File): Promise<void> {
+  if (attachedFiles.length >= MAX_FILES) return toast(`A message can hold ${MAX_FILES} files at most.`, "error");
+  const { project } = store.state;
+  preparing++;
+  try {
+    const read = await attempt(() => readTextFile(file));
+    if (read && await mayAttach(read) && project?.root === store.state.project?.root) attachedFiles.push(read);
+  } finally {
+    preparing--;
+  }
+  drawAttached();
 }
 
 async function attach(files: File[]): Promise<void> {
   for (const file of files) {
+    if (!isImage(file) || file.type === "image/svg+xml") { await attachFile(file); continue; }
     if (attached.length + preparing >= MAX_IMAGES) return toast(`A message can hold ${MAX_IMAGES} images at most.`, "error");
     preparing++;
     const image = await attempt(() => prepareImage(file));
@@ -58,14 +89,16 @@ async function attach(files: File[]): Promise<void> {
 async function submit(): Promise<void> {
   const text = input.value.trim();
   const { project } = store.state;
-  if ((!text && !attached.length) || !project || input.readOnly || preparing) return;
+  if ((!text && !attached.length && !attachedFiles.length) || !project || input.readOnly || preparing) return;
   input.readOnly = true;
   const images = attached;
-  const sent = await send(text, images);
+  const files = attachedFiles;
+  const sent = await send(text, images, files);
   input.readOnly = false;
   if (sent) {
     input.value = "";
     attached = attached.filter((image) => !images.includes(image));
+    attachedFiles = attachedFiles.filter((file) => !files.includes(file));
     drawAttached();
   }
   grow();
@@ -129,18 +162,18 @@ export function composer(): HTMLElement {
 
   input.addEventListener("input", grow);
   input.addEventListener("paste", (event) => {
-    const files = [...event.clipboardData?.files ?? []].filter(isImage);
+    const files = [...event.clipboardData?.files ?? []];
     // Word processors put a picture of the text beside the text.
     if (!files.length || event.clipboardData?.getData("text/plain")) return;
     event.preventDefault();
     void attach(files);
   });
-  projectSwitched.on(() => { attached = []; drawAttached(); });
-  const picker = h("input", { type: "file", accept: "image/png,image/jpeg,image/gif,image/webp", multiple: true, hidden: true, onchange: () => {
+  projectSwitched.on(() => { attached = []; attachedFiles = []; drawAttached(); });
+  const picker = h("input", { type: "file", multiple: true, hidden: true, onchange: () => {
     void attach([...picker.files ?? []]);
     picker.value = "";
   } });
-  const attachButton = h("button", { type: "button", class: "icon-button attach", "aria-label": "Attach images", title: "Attach images, or paste one", onclick: () => picker.click() }, icon("image"));
+  const attachButton = h("button", { type: "button", class: "icon-button attach", "aria-label": "Attach images or text files", title: "Attach images or text files", onclick: () => picker.click() }, icon("clip"));
   input.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     event.preventDefault();
@@ -175,9 +208,7 @@ export function composer(): HTMLElement {
   form.addEventListener("dragover", (event) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
   form.addEventListener("drop", (event) => {
     event.preventDefault();
-    const files = [...event.dataTransfer?.files ?? []];
-    void attach(files.filter(isImage));
-    if (files.some((file) => !isImage(file))) toast("Only images can be attached. For a file of the project, write its path.", "error");
+    void attach([...event.dataTransfer?.files ?? []]);
   });
   return form;
 }

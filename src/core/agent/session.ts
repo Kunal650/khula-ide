@@ -5,7 +5,7 @@ import path from "node:path";
 import type { AgentDeps, McpTool, Workspace } from "../interfaces.ts";
 import {
   CoreError,
-  type ActivityEntry, type AgentMode, type CheckpointFile, type NewImage, type PermissionReply, type PermissionRequest, type ProjectInfo,
+  type ActivityEntry, type AgentMode, type CheckpointFile, type NewFile, type NewImage, type PermissionReply, type PermissionRequest, type ProjectInfo,
   type SentImage, type SessionState, type TranscriptItem,
 } from "../../shared/protocol.ts";
 import { publicUrl, redact } from "../providers/errors.ts";
@@ -13,6 +13,7 @@ import {
   ProviderError,
   type Message, type ModelResponse, type ProviderFactory, type ToolCall, type ToolResult, type ToolSpec, type UserPart,
 } from "../providers/types.ts";
+import { checkFiles, filePartsOf } from "./files.ts";
 import { dropImages, hasImages, keepImages, partsOf, readImage, withImages } from "./images.ts";
 import { checkNow } from "./check.ts";
 import { Processes } from "./processes.ts";
@@ -20,7 +21,7 @@ import { type ActionHost, type Outcome, type Question, describeProcess, editFile
 import { resolveForWrite } from "./edits.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
 import { continuation, modeNote, note, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
-import { isSecretFile } from "../workspace/secret-files.ts";
+import { isSecretFile } from "../../shared/secret-files.ts";
 import { ActivityLog, type Checkpoint, closeToolCalls, type SessionData, sessionDir, writeAtomic } from "./store.ts";
 import { parseTool, runReadTool, type ToolInput, toolSpecs, toolTitle } from "./tools.ts";
 
@@ -101,12 +102,13 @@ export class AgentSession {
 
   // ------------------------------------------------------------- requests
 
-  async send(text: string, newImages: NewImage[] = []): Promise<void> {
-    if (typeof text !== "string" || (!text.trim() && newImages.length === 0)) throw new CoreError("bad-request", "The message is empty.");
+  async send(text: string, newImages: NewImage[] = [], files: NewFile[] = []): Promise<void> {
+    if (typeof text !== "string" || (!text.trim() && newImages.length === 0 && files.length === 0)) throw new CoreError("bad-request", "The message is empty.");
     this.#project();
+    checkFiles(files);
     const images = await keepImages(this.dir, newImages);
     try {
-      await this.#sendWith(text, images);
+      await this.#sendWith(text, images, files);
     } catch (error) {
       await dropImages(this.dir, images);
       throw error;
@@ -120,9 +122,9 @@ export class AgentSession {
     return readImage(this.dir, found);
   }
 
-  async #sendWith(text: string, images: SentImage[]): Promise<void> {
+  async #sendWith(text: string, images: SentImage[], files: NewFile[]): Promise<void> {
     if (this.#closing) await this.#run;
-    if (this.#controller && !this.#closing) return this.#sendWhileRunning(text, images);
+    if (this.#controller && !this.#closing) return this.#sendWhileRunning(text, images, files);
     this.#assertIdle();
     this.#project();
     const controller = new AbortController();
@@ -131,16 +133,16 @@ export class AgentSession {
     data.offersPlan = this.#mode() === "plan";
     data.lastRequest = "";
     data.updatedAt = new Date().toISOString();
-    if (!data.transcript.some((item) => item.type === "user")) data.title = titleFrom(text) || "Image";
+    if (!data.transcript.some((item) => item.type === "user")) data.title = titleFrom(text) || titleFrom(files[0]?.name ?? "") || "Image";
     this.#system = null;
     // Notes first: they are about what came before.
     const parts = [...this.#takeNotes(), ...this.#takeWaiting()];
     // A new image is worth a new try: the last one may have been the problem.
     if (images.length > 0) data.noImagesAt = "";
     data.lastRequest = joined(data.lastRequest, text);
-    data.history.push({ role: "user", parts: [...parts, ...partsOf(images), ...(text.trim() ? [{ type: "text" as const, text }] : [])] });
-    this.#noteImages(images);
-    const item = this.#addItem({ type: "user", text, ...(images.length > 0 && { images }) });
+    data.history.push({ role: "user", parts: [...parts, ...partsOf(images), ...filePartsOf(files), ...(text.trim() ? [{ type: "text" as const, text }] : [])] });
+    this.#noteAttached(images, files);
+    const item = this.#addItem({ type: "user", text, ...(images.length > 0 && { images }), ...(files.length > 0 && { files }) });
     data.turn = item.id;
     try {
       await this.save();
@@ -156,9 +158,9 @@ export class AgentSession {
   }
 
   /** The agent reads it with the results of the tools it is using now, or right after its answer. */
-  async #sendWhileRunning(text: string, images: SentImage[]): Promise<void> {
+  async #sendWhileRunning(text: string, images: SentImage[], files: NewFile[]): Promise<void> {
     this.#project();
-    const item = this.#addItem({ type: "user", text, waiting: true, ...(images.length > 0 && { images }) });
+    const item = this.#addItem({ type: "user", text, waiting: true, ...(images.length > 0 && { images }), ...(files.length > 0 && { files }) });
     try {
       await this.save();
     } catch (error) {
@@ -197,7 +199,7 @@ export class AgentSession {
     this.data.mode = mode;
     if (mode === "plan") {
       for (const { request, settle } of [...this.#pending.values()]) {
-        if (request.kind !== "plan" && request.kind !== "read") settle({ decision: "deny", feedback: "I switched to plan mode." });
+        if (request.kind !== "plan" && request.kind !== "read" && request.kind !== "spending") settle({ decision: "deny", feedback: "I switched to plan mode." });
       }
     }
     await this.save();
@@ -375,6 +377,8 @@ export class AgentSession {
     for (let calls = 0; calls < this.#maxModelCalls; calls++) {
       signal.throwIfAborted();
       if (this.#mode() === "plan") data.offersPlan = true;
+      const tooDear = await this.#mindSpending(signal);
+      if (tooDear) return { level: "info", text: tooDear };
       let response: ModelResponse;
       try {
         shortenFor ??= this.#isTooLong() ? "limit" : null;
@@ -460,6 +464,29 @@ export class AgentSession {
     return { level: "info", text: `Paused after ${this.#maxModelCalls} model requests in one turn. Send a message to continue.` };
   }
 
+  /** Before each request. Returns why to stop, if the person does not want to spend more. */
+  async #mindSpending(signal: AbortSignal): Promise<string | null> {
+    const { data } = this;
+    const { spendUsd: limit } = this.#deps.getLimits();
+    if (limit === null) return null;
+    const spent = data.usage.estimatedCostUsd;
+    if (spent === null) {
+      if (!this.#toldNoPrice) this.#notice("info", "Khula does not know the price of a model used in this session, so your spending limit cannot stop it.");
+      this.#toldNoPrice = true;
+      return null;
+    }
+    if (spent < Math.max(limit, data.spendingAllowed)) return null;
+    const reply = await this.#ask({ kind: "spending", spentUsd: spent, limitUsd: limit }, signal);
+    signal.throwIfAborted();
+    if (reply.decision !== "deny") {
+      data.spendingAllowed = spent + limit;
+      await this.save();
+      return null;
+    }
+    if (reply.feedback?.trim()) data.notes.push(`The person stopped you at their spending limit and said: ${reply.feedback.trim()}`);
+    return `Stopped at your spending limit: this session has cost about $${spent.toFixed(2)}. Send a message to be asked again, or change the limit in Settings.`;
+  }
+
   /** Asks for the next answer and shows it as it arrives. */
   async #answer(signal: AbortSignal, screen: { item: AssistantItem | null }): Promise<ModelResponse> {
     let text = "";
@@ -498,6 +525,7 @@ export class AgentSession {
 
   #lastRawKey = "";
   #toldSlow = false;
+  #toldNoPrice = false;
 
   async #request(
     history: Message[], tools: ToolSpec[], purpose: "turn" | "summary", signal: AbortSignal, onText: (delta: string) => void,
@@ -798,7 +826,8 @@ export class AgentSession {
     this.#pending.delete(id);
     this.#emitStatus();
     const what = question.kind === "edit" ? `edit ${question.path}` : question.kind === "command" ? `run ${question.command}`
-      : question.kind === "mcp" ? `use ${question.server}: ${question.tool}` : question.kind === "read" ? `read ${question.path}` : "plan";
+      : question.kind === "mcp" ? `use ${question.server}: ${question.tool}` : question.kind === "read" ? `read ${question.path}`
+      : question.kind === "spending" ? `go on past the spending limit, at $${question.spentUsd.toFixed(2)}` : "plan";
     const by = signal.aborted ? "stop" : "person";
     await this.#record("permission", `${reply.decision === "deny" ? "Denied" : "Allowed"} by ${by}: ${what}`, { ...reply, by });
     return reply;
@@ -856,14 +885,14 @@ export class AgentSession {
       delete item.waiting;
       this.#emitItem(item);
       data.lastRequest = joined(data.lastRequest, item.text);
-      this.#noteImages(item.images ?? []);
-      return [{ type: "text", text: note("The person sent this while you were working:") }, ...partsOf(item.images), ...(item.text.trim() ? [{ type: "text" as const, text: item.text }] : [])];
+      this.#noteAttached(item.images ?? [], item.files ?? []);
+      return [{ type: "text", text: note("The person sent this while you were working:") }, ...partsOf(item.images), ...filePartsOf(item.files), ...(item.text.trim() ? [{ type: "text" as const, text: item.text }] : [])];
     });
   }
 
   /** For the activity log, which lists what goes to the model server. */
-  #noteImages(images: readonly SentImage[]): void {
-    this.data.newFiles.push(...images.map(({ id, type }) => `(attached ${type.slice(6)} image ${id.slice(0, 8)})`));
+  #noteAttached(images: readonly SentImage[], files: readonly NewFile[]): void {
+    this.data.newFiles.push(...images.map(({ id, type }) => `(attached ${type.slice(6)} image ${id.slice(0, 8)})`), ...files.map(({ name }) => `(attached file ${JSON.stringify(name)})`));
   }
 
   #addItem<T extends TranscriptItem extends infer I ? (I extends unknown ? Omit<I, "id" | "at"> : never) : never>(

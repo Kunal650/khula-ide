@@ -2,9 +2,9 @@ import { chmod, mkdir, readFile, realpath, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { APP_ID, APP_NAME, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
+import { APP_ID, APP_NAME, type Limits, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
 import { sameModel } from "../shared/models.ts";
-import { mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
+import { limitsSchema, mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
 import { writeAtomic } from "./workspace/atomic.ts";
 import { errnoOf } from "./workspace/errors.ts";
 
@@ -42,6 +42,7 @@ export class StateStore {
   #saved: ModelConfig[] = [];
   #projects = new Map<string, ProjectRecord>();
   #mcpServers: McpServerConfig[] = [];
+  #limits: Limits = { spendUsd: null, keepDays: null };
   #queue: Promise<unknown> = Promise.resolve();
 
   private constructor(dataDir: string) {
@@ -57,7 +58,19 @@ export class StateStore {
     store.#saved = withModel(settings?.saved ?? [], store.#model);
     await store.#loadProjects();
     store.#mcpServers = await store.#load("mcp.json", serversSchema) ?? [];
+    store.#limits = await store.#load("limits.json", limitsSchema) ?? store.#limits;
     return store;
+  }
+
+  get limits(): Limits {
+    return this.#limits;
+  }
+
+  setLimits(limits: Limits): Promise<void> {
+    return this.#inTurn(async () => {
+      await this.#save("limits.json", limits);
+      this.#limits = limits;
+    });
   }
 
   get model(): ModelConfig {

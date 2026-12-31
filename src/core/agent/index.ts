@@ -4,7 +4,7 @@ import { CoreError } from "../../shared/protocol.ts";
 import { createProvider } from "../providers/index.ts";
 import type { ProviderFactory } from "../providers/types.ts";
 import { AgentSession } from "./session.ts";
-import { listSessions, loadSession, newSession, sessionDir } from "./store.ts";
+import { findOldSessions, listSessions, loadSession, newSession, sessionDir } from "./store.ts";
 
 export interface AgentServiceOptions {
   /** Replaces the real model providers, for tests. */
@@ -66,8 +66,8 @@ export function createAgentService(deps: AgentDeps, opts: AgentServiceOptions = 
       await (await get(id)).setMode(mode);
       return null;
     },
-    "session.send": async ({ id, text, images }) => {
-      await (await get(id)).send(text, images);
+    "session.send": async ({ id, text, images, files }) => {
+      await (await get(id)).send(text, images, files);
       return null;
     },
     "session.image": async ({ id, image }) => (await get(id)).image(image),
@@ -85,6 +85,16 @@ export function createAgentService(deps: AgentDeps, opts: AgentServiceOptions = 
     },
     "session.undo": async ({ id, scope }) => ({ restored: await (await get(id)).undo(scope) }),
     "session.activity": async ({ id }) => (await get(id)).log.read(),
+    oldSessions: async (days, remove) => {
+      // One that is open here is in use, however long it has been quiet.
+      let count = 0;
+      for (const dir of await findOldSessions(deps.dataDir, days)) {
+        if (open.has(dir)) continue;
+        if (remove) await rm(dir, { recursive: true, force: true });
+        count++;
+      }
+      return count;
+    },
     shutdown: async () => {
       const sessions = await Promise.allSettled(open.values());
       open.clear();

@@ -21,7 +21,7 @@ other clients, such as a command line, can use the same agent later.
 1. Your message goes to the model with the conversation, the tools and, in a trusted
    project, your `AGENTS.md`.
 2. The model answers and may ask for tools. Reading and searching run at once,
-   except that a file that usually holds passwords or keys (`workspace/secret-files.ts`) needs a yes.
+   except that a file that usually holds passwords or keys (`src/shared/secret-files.ts`) needs a yes.
 3. An edit, command or MCP tool passes the checks in `agent/actions.ts`: deny rules, trust, mode,
    allow rules, and then you.
 4. Before a request first changes a file, the file is saved, so that this request can be undone alone.
