@@ -64,7 +64,11 @@ export interface ModelConfig {
 }
 
 export interface PermissionRules {
-  /** Command patterns. "npm test" is exact, "npm run *" is a prefix. */
+  /**
+   * Command patterns: "npm test" is exact, "npm run *" is a prefix. Patterns
+   * that start with "mcp:" are about MCP tools only, never about commands:
+   * "mcp:server/tool", or "mcp:server/*" for all tools of a server.
+   */
   allow: string[];
   deny: string[];
 }
@@ -125,6 +129,14 @@ export type PermissionRequest = { id: string; sessionId: string } & (
     }
   | { kind: "command"; command: string; reason: string }
   | { kind: "plan"; plan: string }
+  | {
+      kind: "mcp";
+      server: string;
+      tool: string;
+      /** What the server says about the tool. Untrusted. */
+      description: string;
+      input: unknown;
+    }
 );
 
 export interface PermissionReply {
@@ -168,6 +180,83 @@ export interface SessionState {
   /** Files the agent changed since the session began, or since the last undo. */
   changedFiles: CheckpointFile[];
   pending: PermissionRequest[];
+}
+
+/** A position in a file. Both count from 1; columns count UTF-16 units, as in Monaco. */
+export interface Position {
+  line: number;
+  column: number;
+}
+export interface Range {
+  start: Position;
+  end: Position;
+}
+export interface Location {
+  path: string;
+  range: Range;
+}
+
+export interface Diagnostic {
+  range: Range;
+  severity: "error" | "warning" | "info" | "hint";
+  message: string;
+  source?: string;
+  code?: string;
+}
+
+export interface CompletionItem {
+  label: string;
+  /** LSP CompletionItemKind. */
+  kind: number;
+  detail?: string;
+  /** Markdown. Untrusted. */
+  documentation?: string;
+  insertText: string;
+  /** The insert text uses LSP snippet syntax. */
+  isSnippet: boolean;
+  /** Missing: the word at the cursor. */
+  range?: Range;
+  sortText?: string;
+  filterText?: string;
+  /** Further edits in the same file, such as an added import. */
+  additionalEdits?: TextEdit[];
+}
+export interface TextEdit {
+  range: Range;
+  newText: string;
+}
+export interface SignatureHelp {
+  signatures: { label: string; documentation?: string; parameters: { label: string }[] }[];
+  activeSignature: number;
+  activeParameter: number;
+}
+
+export type LanguageServerId = "typescript" | "python";
+export interface LanguageServerStatus {
+  server: LanguageServerId;
+  state: "off" | "starting" | "ready" | "failed";
+  message?: string;
+}
+
+/** An MCP server in the user's own settings; projects cannot add one. */
+export type McpServerConfig = {
+  /** Lowercase letters, digits, "-" and "_"; also the prefix of its tools. */
+  name: string;
+  enabled: boolean;
+  /** Names of the environment variables (stdio) or headers (http) that hold a
+   *  secret. The values are never sent to a client. */
+  secretNames: string[];
+} & (
+  | { transport: "stdio"; command: string; args: string[] }
+  | { transport: "http"; url: string }
+);
+export interface McpServerState {
+  config: McpServerConfig;
+  state: "off" | "connecting" | "ready" | "failed";
+  message?: string;
+  /** Secrets that have no value now, for example after a restart in a browser. */
+  missingSecrets: string[];
+  tools: { name: string; description: string }[];
 }
 
 /** One entry of the public activity log: everything sent out or changed. */
@@ -214,6 +303,27 @@ export interface Methods {
   "terminal.resize": [{ id: string; cols: number; rows: number }, null];
   "terminal.close": [{ id: string }, null];
 
+  /**
+   * Language support. Fails with "untrusted" in restricted mode. An open
+   * document belongs to the client that opened it. Files without a language
+   * server are accepted and give empty answers.
+   */
+  "lsp.open": [{ path: string; content: string }, null];
+  "lsp.change": [{ path: string; content: string }, null];
+  "lsp.close": [{ path: string }, null];
+  "lsp.completion": [{ path: string; position: Position; trigger?: string }, { items: CompletionItem[]; incomplete: boolean }];
+  "lsp.hover": [{ path: string; position: Position }, { markdown: string; range?: Range } | null];
+  "lsp.definition": [{ path: string; position: Position }, Location[]];
+  "lsp.references": [{ path: string; position: Position }, Location[]];
+  "lsp.signature": [{ path: string; position: Position }, SignatureHelp | null];
+  "lsp.status": [Record<string, never>, LanguageServerStatus[]];
+
+  "mcp.list": [Record<string, never>, McpServerState[]];
+  /** Adds or replaces the server of that name. Secrets left out keep their value. */
+  "mcp.save": [{ config: McpServerConfig; secrets?: Record<string, string> }, McpServerState[]];
+  "mcp.remove": [{ name: string }, McpServerState[]];
+  "mcp.reconnect": [{ name: string }, McpServerState[]];
+
   "settings.get": [Record<string, never>, Settings];
   "settings.setModel": [ModelConfig, Settings];
   /** An empty key removes the stored one. */
@@ -239,6 +349,10 @@ export type Method = keyof Methods;
 
 export interface Events {
   "fs.changed": { paths: string[] };
+  /** Replaces all diagnostics of the file. Also sent for files that are not open. */
+  "lsp.diagnostics": { path: string; items: Diagnostic[] };
+  "lsp.status": LanguageServerStatus;
+  "mcp.changed": McpServerState[];
   "terminal.data": { id: string; data: string };
   "terminal.exit": { id: string; code: number };
   /** Text to add to the assistant item; creates the item when it is new. */

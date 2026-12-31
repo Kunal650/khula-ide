@@ -40,8 +40,24 @@ export interface AgentDeps {
   getWorkspace(): Workspace | null;
   /** Adds one command pattern to the user's allow rules for the open project. */
   addAllowRule(pattern: string): Promise<void>;
+  mcp: McpHub;
   /** Environment for child processes: provider keys and the core token removed. */
   childEnv(): NodeJS.ProcessEnv;
+}
+
+/** Connections to the user's MCP servers. Implemented in src/core/mcp/index.ts. */
+export interface McpHub {
+  /** Tools of the servers that are ready now. Empty in untrusted projects. */
+  tools(): McpTool[];
+  /** Runs a tool that the person or a rule has allowed. The text is capped and untrusted. */
+  call(server: string, tool: string, input: unknown, signal: AbortSignal): Promise<{ text: string; isError: boolean }>;
+}
+export interface McpTool {
+  server: string;
+  name: string;
+  description: string;
+  /** JSON Schema of the input, as the server sent it. */
+  schema: Record<string, unknown>;
 }
 
 type M = import("../shared/protocol.ts").Methods;
