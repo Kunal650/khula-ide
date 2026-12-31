@@ -34,6 +34,16 @@ function tooLarge(shown: string): CoreError {
   return new CoreError("bad-request", `${shown} is larger than 5 MB, so Khula does not open it.`);
 }
 
+/**
+ * Makes the folders above a path. On Windows, asking for a drive root such as
+ * `D:\` is refused although it exists, so an existing folder is left alone.
+ */
+export async function makeParents(absolute: string): Promise<void> {
+  const dir = path.dirname(absolute);
+  if ((await stat(dir).catch(() => null))?.isDirectory()) return;
+  await mkdir(dir, { recursive: true });
+}
+
 export class ProjectFiles implements Workspace {
   readonly root: string;
   readonly guard: PathGuard;
@@ -139,7 +149,7 @@ export class ProjectFiles implements Workspace {
         }
         // The rename below needs no write permission on the file, so ask for it here.
         if (existing) await access(absolute, constants.W_OK);
-        else await mkdir(path.dirname(absolute), { recursive: true });
+        else await makeParents(absolute);
         await writeAtomic(absolute, bytes, existing ? existing.mode & 0o7777 : undefined);
       } catch (error) {
         throw fsError(error, relative);
@@ -155,7 +165,7 @@ export class ProjectFiles implements Workspace {
     const { relative, absolute } = target;
     if (relative === "") throw new CoreError("bad-request", "A name is needed.");
     try {
-      await mkdir(path.dirname(absolute), { recursive: true });
+      await makeParents(absolute);
       if (type === "dir") await mkdir(absolute);
       else await (await open(absolute, "wx")).close();
     } catch (error) {
@@ -182,7 +192,7 @@ export class ProjectFiles implements Workspace {
       if (taken && !(taken.ino === info.ino && taken.dev === info.dev)) {
         throw new CoreError("bad-request", `${target.relative} already exists.`);
       }
-      await mkdir(path.dirname(target.absolute), { recursive: true });
+      await makeParents(target.absolute);
       await rename(source.absolute, target.absolute);
     } catch (error) {
       throw fsError(error, source.relative);

@@ -9,7 +9,7 @@ import { store } from "../state.ts";
 
 function folderForm(onOpen: () => void): HTMLElement {
   const input = h("input", {
-    type: "text", id: "folder-path", placeholder: "/home/you/projects/my-app", autocomplete: "off", spellcheck: "false", "data-autofocus": true,
+    type: "text", id: "folder-path", placeholder: /Win/.test(navigator.platform) ? "C:\\Users\\you\\my-app" : "/home/you/projects/my-app", autocomplete: "off", spellcheck: "false", "data-autofocus": true,
   });
   const problem = h("p", { class: "problem", role: "alert" });
   const open = async (root: string): Promise<void> => {

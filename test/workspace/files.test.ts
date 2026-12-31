@@ -2,7 +2,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync,
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { expect, onTestFinished, test } from "vitest";
-import { ProjectFiles } from "../../src/core/workspace/files.ts";
+import { makeParents, ProjectFiles } from "../../src/core/workspace/files.ts";
 import { put, tempDir } from "./helpers.ts";
 
 function open(files: Record<string, string> = {}, forbidden: string[] = []) {
@@ -31,6 +31,14 @@ test("paths that leave the project are refused by every method", async () => {
   expect(await ws.resolve("./x/../a.txt")).toMatchObject({ relative: "a.txt" });
   // A name that only starts like "..".
   expect((await ws.write("..config", "x")).path).toBe("..config");
+});
+
+test("the root of a drive counts as an existing folder", async () => {
+  // Windows refuses mkdir for "D:\\", which stopped every new file there.
+  await makeParents(path.join(path.parse(process.cwd()).root, "new"));
+  const { root } = open();
+  await makeParents(path.join(root, "a", "b", "file"));
+  expect(statSync(path.join(root, "a", "b")).isDirectory()).toBe(true);
 });
 
 test("links cannot be used to leave the project", async () => {
