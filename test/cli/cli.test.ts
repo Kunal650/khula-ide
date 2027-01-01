@@ -19,11 +19,12 @@ describe("arguments", () => {
     expect(parseArgs(["run", "fix it"])).toEqual({ task: "fix it", folder: ".", mode: "ask", resume: false });
     expect(parseArgs(["run", "--mode=plan", "fix it", "--folder", "/x", "--continue"])).toEqual({ task: "fix it", folder: "/x", mode: "plan", resume: true });
     expect(parseArgs(["run", "--", "--help me"])).toMatchObject({ task: "--help me" });
+    expect(parseArgs(["run", "--agent", "Gemini CLI", "fix it"])).toMatchObject({ task: "fix it", agent: "Gemini CLI" });
     expect(parseArgs([])).toBe("help");
     expect(parseArgs(["--version"])).toBe("version");
   });
 
-  test.each([[["go"]], [["run"]], [["run", "a", "b"]], [["run", "--mode", "yolo", "a"]], [["run", "--trust", "a"]], [["run", "a", "--folder"]], [["run", "--mode", "auto-edit"]]])("%j is refused", (args) => {
+  test.each([[["go"]], [["run"]], [["run", "a", "b"]], [["run", "--mode", "yolo", "a"]], [["run", "--trust", "a"]], [["run", "--agent", "x", "--continue", "a"]], [["run", "--agent", "x", "--mode", "plan", "a"]], [["run", "a", "--folder"]], [["run", "--mode", "auto-edit"]]])("%j is refused", (args) => {
     expect(() => parseArgs(args)).toThrow(UsageError);
   });
 });
@@ -45,6 +46,10 @@ describe("what the terminal is given", () => {
       { ...base, kind: "read", path: `${NASTY}last`, reason: "name", server: NASTY },
       { ...base, kind: "web", url: `https://x/${NASTY}last`, host: NASTY, reason: NASTY },
       { ...base, kind: "mcp", server: NASTY, tool: NASTY, description: NASTY, input: { a: `${NASTY}last` } },
+      { ...base, kind: "agent", about: "action", agent: "x", title: NASTY, command: `${NASTY}last`, changes: [], input: NASTY, options: [{ id: "1", label: NASTY, always: false }] },
+      { ...base, kind: "agent", about: "action", agent: "x", title: "t", changes: [], input: `${NASTY}last`, options: [] },
+      { ...base, kind: "agent", about: "action", agent: "x", title: "t", input: "", options: [], changes: [{ path: NASTY, isNewFile: true, outside: true, hunks: [{ index: 0, oldStart: 1, oldLines: 0, newStart: 1, newLines: 1, lines: [`+${NASTY}last`] }] }] },
+      { ...base, kind: "agent", about: "sign-in", agent: "x", title: `${NASTY}last`, changes: [], input: "", options: [] },
       { ...base, kind: "spending", spentUsd: 1, limitUsd: 1 },
     ];
     for (const request of requests) {
@@ -57,10 +62,22 @@ describe("what the terminal is given", () => {
   });
 
   test("only a clear yes is a yes", () => {
-    for (const yes of ["y", "YES", " y "]) expect(replyFrom(yes, true)).toEqual({ decision: "allow" });
-    expect(replyFrom("a", true)).toEqual({ decision: "allow-always" });
-    for (const no of ["", "n", "No", "a "]) expect(replyFrom(no, false)).toEqual({ decision: "deny" });
-    for (const other of ["yes but not that file", "yy", "j", "always, except on Sunday"]) expect(replyFrom(other, true)).toEqual({ decision: "deny", feedback: other });
+    for (const yes of ["y", "YES", " y "]) expect(replyFrom(yes, { always: true })).toEqual({ decision: "allow" });
+    expect(replyFrom("a", { always: true })).toEqual({ decision: "allow-always" });
+    for (const no of ["", "n", "No", "a "]) expect(replyFrom(no, { always: false })).toEqual({ decision: "deny" });
+    for (const other of ["yes but not that file", "yy", "j", "always, except on Sunday"]) expect(replyFrom(other, { always: true })).toEqual({ decision: "deny", feedback: other });
+  });
+
+  test("another agent's question is answered with one of its own answers", () => {
+    const options = [{ id: "x", label: "Always", always: true }, { id: "y", label: "Once", always: false }];
+    const reply = (line: string, more = options) => replyFrom(line, { always: false, options: more });
+    expect(reply("1")).toEqual({ decision: "allow", option: "x" });
+    for (const once of ["2", "y", "Yes"]) expect(reply(once)).toEqual({ decision: "allow", option: "y" });
+    for (const no of ["", "n", "0", "3", "12"]) expect(reply(no)).toEqual({ decision: "deny" });
+    expect(reply("2 but not b.txt")).toEqual({ decision: "deny", feedback: "2 but not b.txt" });
+    // No plain yes where it could mean two things, or one that lasts.
+    expect(reply("y", [...options, { id: "z", label: "Other", always: false }])).toEqual({ decision: "deny" });
+    expect(reply("y", options.slice(0, 1))).toEqual({ decision: "deny" });
   });
 });
 

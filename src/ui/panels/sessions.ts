@@ -51,7 +51,7 @@ export function sessionsView(onDone: () => void): SessionsView {
         type: "button", class: "session-open", "aria-current": item.id === session?.id ? "true" : null,
         onclick: async () => { if (await openSession(item.id)) onDone(); },
       }, h("span", null, label(item.title || "Untitled session")),
-        h("small", null, ago(item.updatedAt), waitingElsewhere[item.id] ? h("strong", null, " \u00b7 needs approval") : null)),
+        h("small", null, ago(item.updatedAt), item.agent ? [" \u00b7 ", label(item.agent)] : null, waitingElsewhere[item.id] ? h("strong", null, " \u00b7 needs approval") : null)),
       h("button", {
         type: "button", class: "icon-button", "aria-label": `Delete session ${item.title || "Untitled session"}`, title: "Delete",
         onclick: async () => {

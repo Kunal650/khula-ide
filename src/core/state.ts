@@ -2,9 +2,9 @@ import { chmod, mkdir, readFile, realpath, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { APP_ID, APP_NAME, type EditHook, type LanguageServerConfig, type Limits, type McpServerConfig, type ModelConfig, type PermissionRules } from "../shared/protocol.ts";
+import { APP_ID, APP_NAME, type EditHook, type LanguageServerConfig, type Limits, type McpServerConfig, type ModelConfig, type OutsideAgentConfig, type PermissionRules } from "../shared/protocol.ts";
 import { sameModel } from "../shared/models.ts";
-import { hooksSchema, languageServersSchema, limitsSchema, mcpServerSchema, modelConfigSchema, rulesSchema } from "./schemas.ts";
+import { hooksSchema, languageServersSchema, limitsSchema, mcpServerSchema, modelConfigSchema, outsideAgentSchema, rulesSchema } from "./schemas.ts";
 import { writeAtomic } from "./workspace/atomic.ts";
 import { errnoOf } from "./workspace/errors.ts";
 
@@ -28,6 +28,7 @@ const settingsSchema = z.object({ model: modelConfigSchema, saved: z.array(model
 const MAX_MODELS = 50;
 const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rules: rulesSchema, hooks: hooksSchema.default([]) }));
 const serversSchema = z.array(mcpServerSchema);
+const agentsSchema = z.array(outsideAgentSchema);
 const recentSchema = z.array(z.string());
 const MAX_RECENT = 8;
 const windowSchema = z.record(z.string(), z.unknown());
@@ -44,6 +45,7 @@ export class StateStore {
   #projects = new Map<string, ProjectRecord>();
   #mcpServers: McpServerConfig[] = [];
   #languageServers: LanguageServerConfig[] = [];
+  #outsideAgents: OutsideAgentConfig[] = [];
   #limits: Limits = { spendUsd: null, keepDays: null };
   #queue: Promise<unknown> = Promise.resolve();
 
@@ -62,6 +64,7 @@ export class StateStore {
     store.#mcpServers = await store.#load("mcp.json", serversSchema) ?? [];
     store.#limits = await store.#load("limits.json", limitsSchema) ?? store.#limits;
     store.#languageServers = await store.#load("languages.json", languageServersSchema) ?? [];
+    store.#outsideAgents = await store.#load("agents.json", agentsSchema) ?? [];
     return store;
   }
 
@@ -85,6 +88,19 @@ export class StateStore {
     return this.#inTurn(async () => {
       await this.#save("languages.json", servers);
       this.#languageServers = servers;
+    });
+  }
+
+  /** The outside agents that the person added, without their secrets. */
+  get outsideAgents(): readonly OutsideAgentConfig[] {
+    return this.#outsideAgents;
+  }
+
+  updateOutsideAgents(change: (agents: OutsideAgentConfig[]) => OutsideAgentConfig[]): Promise<void> {
+    return this.#inTurn(async () => {
+      const next = change(await this.#load("agents.json", agentsSchema) ?? []);
+      await this.#save("agents.json", next);
+      this.#outsideAgents = next;
     });
   }
 

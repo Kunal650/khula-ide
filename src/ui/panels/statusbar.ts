@@ -8,7 +8,7 @@ import { languages, problems, serverName } from "../lib/language.ts";
 import { rpc } from "../lib/rpc.ts";
 import { label } from "../lib/visible.ts";
 import { announce, announceUrgent } from "../parts/announce.ts";
-import { currentMode, store } from "../state.ts";
+import { currentAgent, currentMode, store } from "../state.ts";
 import { openPicker } from "../parts/picker.ts";
 import type { PickerItem } from "../parts/picker.ts";
 import { focusModes, MODES } from "./composer.ts";
@@ -96,17 +96,18 @@ export function statusBar(): HTMLElement {
       item("Show or hide the terminal", () => runCommand("toggle-terminal"), icon("terminal", 14), "Terminal"),
       problemsSlot);
   });
-  store.watch((s) => [s.cursor, s.settings, s.session, s.draftMode], (cursor, settings, session, _draftMode) => {
+  store.watch((s) => [s.cursor, s.settings, s.session, s.draftMode, s.draftAgent], (cursor, settings, session, _draftMode, _draftAgent) => {
     const usage = session?.usage;
     const total = usage ? usage.inputTokens + usage.outputTokens + usage.cacheReadTokens + usage.cacheWriteTokens : 0;
     const cost = usage?.estimatedCostUsd;
     const detail = usage ? `Input ${full.format(usage.inputTokens)}, output ${full.format(usage.outputTokens)}, cache read ${full.format(usage.cacheReadTokens)}, cache write ${full.format(usage.cacheWriteTokens)} tokens. ${cost === null ? "The price of this model is not known." : "The cost is an estimate."} Open the activity log` : "";
     fill(right,
       cursor ? h("span", { class: "status-item status-plain" }, `Line ${cursor.line}, column ${cursor.column}`) : null,
+      session?.agent && typeof cost === "number" && cost > 0 ? item(`What ${session.agent} says this session has cost. Open the activity log`, () => runCommand("activity"), h("span", { class: "cost" }, `about $${cost.toFixed(cost < 1 ? 3 : 2)}`)) : null,
       usage && total ? item(detail, () => runCommand("activity"), `${compact.format(total)} tokens`,
         h("span", { class: "cost" }, typeof cost === "number" ? `about $${cost.toFixed(cost < 1 ? 3 : 2)}` : "cost unknown")) : null,
       item("Choose how much the agent may do", focusModes, MODES.find((mode) => mode.id === currentMode())?.name ?? ""),
-      settings ? item("Model settings", openSettings, settings.model.model ? label(settings.model.model) : "No model") : null);
+      currentAgent() !== null ? item("Settings of other agents", openSettings, label(currentAgent() ?? "")) : settings ? item("Model settings", openSettings, settings.model.model ? label(settings.model.model) : "No model") : null);
   });
   return h("footer", { class: "status-bar", id: "status-bar", "aria-label": "Status", tabindex: "-1" }, left, right);
 }

@@ -10,7 +10,7 @@ import { label } from "../lib/visible.ts";
 import { send, setMode, stop } from "../session.ts";
 import { choose } from "../parts/dialog.ts";
 import { attempt, toast } from "../parts/toast.ts";
-import { currentMode, projectSwitched, store } from "../state.ts";
+import { currentAgent, currentMode, projectSwitched, store } from "../state.ts";
 import { currentReference } from "./editor.ts";
 import { chooseModel } from "./models.ts";
 import { openSettings } from "./settings.ts";
@@ -147,7 +147,9 @@ function renderModes(): void {
   const mode = currentMode();
   const trusted = store.state.project?.trusted ?? false;
   const hadFocus = modes.contains(document.activeElement);
-  fill(modes, MODES.map((option) => {
+  // An outside agent has modes of its own, which Khula cannot hold it to.
+  const offered = MODES.filter(({ id }) => id !== "plan" || currentAgent() === null);
+  fill(modes, offered.map((option) => {
     const blocked = option.id === "auto-edit" && !trusted;
     return h("button", {
       type: "button", role: "radio", "aria-checked": String(mode === option.id), tabindex: mode === option.id ? "0" : "-1",
@@ -192,9 +194,11 @@ export function composer(): HTMLElement {
     event.preventDefault();
     void submit();
   });
-  store.watch((s) => [s.session?.mode, s.draftMode, s.project?.trusted], () => {
+  store.watch((s) => [s.session?.mode, s.draftMode, s.project?.trusted, s.session?.agent, s.draftAgent], () => {
     renderModes();
-    meaning.textContent = MODES.find((option) => option.id === currentMode())?.meaning ?? "";
+    const agent = currentAgent();
+    meaning.textContent = agent === null ? MODES.find((option) => option.id === currentMode())?.meaning ?? ""
+      : currentMode() === "auto-edit" ? `Says yes when ${agent} asks to edit files here.` : `Shows you what ${agent} asks for.`;
   });
   store.watch((s) => [s.session?.running ?? false], (running) => {
     stopButton.hidden = !running;
@@ -202,17 +206,17 @@ export function composer(): HTMLElement {
     grow();
   });
   const setup = h("p", { class: "setup-note" });
-  store.watch((s) => [s.settings], (settings) => {
-    const missing = settings && settings.model.provider === "anthropic" && !settings.keyedServers.includes(serverOf(settings.model) ?? "");
+  store.watch((s) => [s.settings, s.session?.agent, s.draftAgent], (settings, _agent, _draft) => {
+    const missing = settings && currentAgent() === null && settings.model.provider === "anthropic" && !settings.keyedServers.includes(serverOf(settings.model) ?? "");
     setup.hidden = !missing;
     if (missing) fill(setup, "No API key yet. ", h("button", { type: "button", class: "link", onclick: openSettings }, "Connect a model"), " to start.");
   });
   const modelButton = h("button", { type: "button", class: "model-button", "aria-haspopup": "menu", onclick: () => chooseModel(modelButton) });
-  store.watch((s) => [s.settings], (settings) => {
+  store.watch((s) => [s.settings, s.session?.agent, s.draftAgent], (settings, _agent, _draft) => {
     modelButton.hidden = !settings;
     if (!settings) return;
-    modelButton.title = "Switch to another model";
-    fill(modelButton, h("span", null, label(settings.model.model)), icon("down", 12));
+    modelButton.title = settings.outsideAgents.length ? "Switch to another model or agent" : "Switch to another model";
+    fill(modelButton, h("span", null, label(currentAgent() ?? settings.model.model)), icon("down", 12));
   });
   const form = h("form", { class: "composer", onsubmit: (event) => { event.preventDefault(); void submit(); } },
     h("div", { class: "mode-row" }, modes, modelButton, meaning), setup, thumbs,

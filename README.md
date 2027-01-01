@@ -26,6 +26,7 @@ last request, or all of them.
 - **Web pages**: the agent can read a page, such as documentation. You see the address first and allow it once or for that site
 - **Helpers**: for a wide question the agent can send up to four helpers to read different parts of the project at the same time. They cannot change anything, and you see what each one does
 - **Terminal**: `khula run "fix the failing test"` does the same work without the window, with the same questions and rules
+- **Other agents**: work with Gemini CLI, Claude Code, Codex, opencode or another agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com) in the same chat panel. What it asks for is shown to you with the same diffs; what it does without asking, Khula cannot stop
 - **Skills**: instructions for a kind of task, in the common `SKILL.md` form. The agent reads one when it fits, or when you begin a message with `/name`
 - **Commands after edits**: have your formatter or linter run on each file the agent changes; it is told what they say
 - **Unsaved text is kept**: after a crash or a power cut it is back in its tab
@@ -98,6 +99,15 @@ description: How to publish a new version of this project
 
 Yours are in `~/.agents/skills` or `~/.claude/skills`. A project you trust can bring its own in the same folders.
 
+## Other agents
+
+Add one under **Other agents** in Settings, then pick it in the menu with the models, next to where you write. Each
+session belongs to one agent. The buttons for Gemini CLI, Claude Code, Codex and opencode fill in the form; they
+need Node.js, and `npx` downloads the agent from npm at its first start. The agent brings its own model, account and bill.
+
+Another agent is a program that runs with your rights. Khula's rules, diffs and undo cover what it asks Khula for, and some agents ask
+only if they are told to. [Security](SECURITY.md) says what that means.
+
 ## In a terminal
 
 Khula's own terminal knows the command `khula`:
@@ -107,6 +117,7 @@ khula run "Why does the total come out wrong?"
 khula run --mode plan --folder ../shop "Add a discount code"
 khula run - < task.md            # the task is in a file
 khula run --continue "Now add a test"
+khula run --agent "Gemini CLI" "Fix the failing test"   # an agent added in Settings
 ```
 
 In another terminal, use its full path: `C:\Program Files\Khula\resources\bin\khula.cmd` on Windows,
@@ -127,7 +138,7 @@ everything that needs a yes is refused. The agent's words go to standard output 
 
 ## Not there yet
 
-- The Agent Client Protocol, and a sandbox for commands
+- A sandbox for commands
 - Extensions
 - Signed installers
 

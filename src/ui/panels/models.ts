@@ -4,7 +4,8 @@ import type { ModelConfig } from "../../shared/protocol.ts";
 import { rpc } from "../lib/rpc.ts";
 import { openMenu } from "../parts/menu.ts";
 import { toast, toastError } from "../parts/toast.ts";
-import { store, transcript } from "../state.ts";
+import { newSession } from "../session.ts";
+import { currentAgent, store, transcript } from "../state.ts";
 import { openSettings } from "./settings.ts";
 
 /** Who gets the conversation, in few words. */
@@ -24,15 +25,30 @@ async function use(model: ModelConfig): Promise<void> {
     : `${model.model} is in use from the next request on.`);
 }
 
+/** Khula's own agent, with this model. */
+async function useOwn(model: ModelConfig, isSet: boolean): Promise<void> {
+  if (currentAgent() !== null) newSession(null);
+  if (!isSet) await use(model);
+}
+
+function useOutside(name: string): void {
+  if (store.state.project && !store.state.project.trusted) return toast("Other agents run only in folders that you trust.", "error");
+  newSession(name);
+  toast(`The next message starts a session with ${name}.`);
+}
+
 export function chooseModel(from: HTMLElement): void {
   const { settings } = store.state;
   if (!settings) return;
+  const agent = currentAgent();
   const { left, top } = from.getBoundingClientRect();
   openMenu([
     ...settings.savedModels.map((model) => {
-      const checked = sameModel(model, settings.model);
-      return { label: model.model, detail: placeOf(model), checked, run: () => { if (!checked) void use(model); } };
+      const isSet = sameModel(model, settings.model);
+      const checked = isSet && agent === null;
+      return { label: model.model, detail: placeOf(model), checked, run: () => { if (!checked) void useOwn(model, isSet); } };
     }),
+    ...settings.outsideAgents.map(({ config: { name } }) => ({ label: name, detail: "Another agent, in a new session", checked: name === agent, run: () => { if (name !== agent) useOutside(name); } })),
     { label: "Add or change models\u2026", run: openSettings },
-  ], { x: left, y: top, above: true }, "Models");
+  ], { x: left, y: top, above: true }, settings.outsideAgents.length ? "Models and agents" : "Models");
 }

@@ -140,6 +140,38 @@ function readCard(request: Of<"read">): HTMLElement {
   return element;
 }
 
+/** All that the agent says about it. Khula only adds what it knows: the folder, and where a change would go. */
+function agentCard(request: Of<"agent">): HTMLElement {
+  const { agent, about, title, command, changes, input, options } = request;
+  const signIn = about === "sign-in";
+  const changed = changes.map(({ path, isNewFile, outside, hunks }) => h("div", null,
+    h("p", { class: "card-path" }, h("code", null, label(path)), h("span", null, isNewFile ? "new file" : ""), outside ? h("strong", null, "not a file of this project") : null),
+    hunks.map((hunk) => h("div", { class: "hunk" }, h("div", { class: "diff" }, hunkLines(hunk))))));
+  const element = card({
+    request, icon: signIn ? "warn" : command === undefined ? "edit" : "terminal",
+    title: signIn ? `Sign in to ${agent}?` : command !== undefined ? `Let ${agent} run this command?` : changes.length > 0 ? `Let ${agent} change ${changes.length === 1 ? "this file" : "these files"}?` : `Let ${agent} do this?`,
+    body: signIn ? [
+      h("p", { class: "card-reason card-said" }, label(title)),
+      h("p", { class: "card-reason" }, "The agent signs in by itself. It may open a page in your browser. Khula does not see the account."),
+    ] : [
+      command === title ? null : h("p", { class: "card-reason card-said" }, h("span", null, "The agent says: "), label(title)),
+      command === undefined ? null : h("pre", { class: "exact command", "aria-label": "Command", tabindex: "0" }, exact(command)),
+      changed,
+      input && !changes.length ? h("details", { open: command === undefined }, h("summary", null, "What it gives its tool"), h("pre", { class: "exact command", "aria-label": "Input", tabindex: "0" }, exact(input))) : null,
+      h("p", { class: "card-reason" }, `${agent} then does it by itself. Khula cannot check that it does just this.`),
+      warnings([title, command ?? "", input, ...changes.flatMap(({ path, hunks }) => [path, ...hunks.flatMap((hunk) => hunk.lines.filter((line) => line.startsWith("+")).map((line) => line.slice(1)))])].join("\n")),
+      options.some(({ always }) => always) ? h("p", { class: "card-reason" }, "With an answer marked \u201cnot asked again\u201d, the agent decides for itself what is alike.") : null,
+    ],
+    approve: options.map(({ id, label: text, always }, i) => {
+      const control = button("", () => void answer(element, request, { decision: "allow", option: id }), i === 0 && !always);
+      fill(control, label(text), always ? h("small", null, " (not asked again)") : null);
+      return control;
+    }),
+    denyLabel: "Deny", denyPlaceholder: "What should the agent do instead? (optional)",
+  });
+  return element;
+}
+
 function webCard(request: Of<"web">): HTMLElement {
   const allow = (decision: "allow" | "allow-always") => () => void answer(element, request, { decision });
   const plain = request.url.startsWith("http://");
@@ -289,6 +321,7 @@ export function permissionCard(request: PermissionRequest): HTMLElement {
     case "edit": return editCard(request);
     case "read": return readCard(request);
     case "web": return webCard(request);
+    case "agent": return agentCard(request);
     case "spending": return spendingCard(request);
   }
 }

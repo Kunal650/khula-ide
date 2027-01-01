@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { EditHook, LanguageServerConfig, Limits, McpServerConfig, Method, Methods, ModelConfig, PermissionRules } from "../shared/protocol.ts";
+import type { EditHook, LanguageServerConfig, Limits, McpServerConfig, Method, Methods, ModelConfig, OutsideAgentConfig, PermissionRules } from "../shared/protocol.ts";
 import { splitCommand } from "./agent/hooks.ts";
 import { BUILT_IN_EXTENSIONS } from "./lsp/languages.ts";
 
@@ -71,11 +71,21 @@ export const languageServersSchema: z.ZodType<LanguageServerConfig[]> = z.array(
   .refine((all) => new Set(all.map(({ name }) => name.toLowerCase())).size === all.length, "Two language servers have the same name.")
   .refine((all) => new Set(all.flatMap(({ extensions }) => extensions)).size === all.flatMap(({ extensions }) => extensions).length, "Two language servers have the same file ending.");
 
+const variableName = z.string().max(200).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Not a valid name for an environment variable.");
+const agentName = z.string().trim().regex(/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/, "Use a name of up to 32 letters, digits and spaces that starts with a letter or digit.");
+export const outsideAgentSchema: z.ZodType<OutsideAgentConfig> = z.object({
+  name: agentName, command: program, args: programArgs, secretNames: z.array(variableName).max(50),
+  env: z.record(variableName, z.string().max(20_000).refine(noNul, "A variable contains an invalid character.")).refine((env) => Object.keys(env).length <= 50, "That are too many variables."),
+}).refine(({ secretNames, env }) => {
+  const names = [...secretNames, ...Object.keys(env)].map((name) => name.toLowerCase());
+  return new Set(names).size === names.length;
+}, "Two variables have the same name.");
+
 export const mcpServerSchema: z.ZodType<McpServerConfig> = z.discriminatedUnion("transport", [
   z.object({
     name: serverName,
     enabled: z.boolean(),
-    secretNames: z.array(z.string().max(200).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Not a valid name for an environment variable.")).max(50),
+    secretNames: z.array(variableName).max(50),
     transport: z.literal("stdio"),
     command: program,
     args: programArgs,
@@ -193,13 +203,22 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "settings.checkModel": modelConfigSchema,
   "settings.setLimits": limitsSchema,
   "settings.setLanguageServers": languageServersSchema,
+  "settings.saveAgent": z.object({
+    config: outsideAgentSchema,
+    secrets: z.record(z.string().max(200), z.string().max(100_000).refine(noNul, "A value contains an invalid character.")).optional(),
+  }).superRefine(({ config, secrets = {} }, issues) => {
+    for (const name of Object.keys(secrets)) {
+      if (!config.secretNames.includes(name)) issues.addIssue({ code: "custom", message: `${name} is not among the names of the secrets.` });
+    }
+  }),
+  "settings.removeAgent": z.object({ name: agentName }),
   "settings.countOld": z.object({ days }),
   "settings.models": z.object({ provider, baseUrl }),
   // Visible ASCII only: the key ends up in an HTTP header.
   "settings.setKey": z.object({ provider, baseUrl, key: z.string().trim().max(2000).regex(/^[\x21-\x7e]*$/, "The key contains invalid characters.") }),
 
   "session.list": z.object({ query: z.string().max(1000).optional() }),
-  "session.create": none,
+  "session.create": z.object({ agent: agentName.optional() }),
   "session.open": z.object({ id }),
   "session.delete": z.object({ id }),
   "session.setMode": z.object({ id, mode: z.enum(["ask", "plan", "auto-edit"]) }),
@@ -219,6 +238,7 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
       decision: z.enum(["allow", "allow-always", "deny"]),
       acceptedHunks: z.array(z.int().min(0)).max(100_000).optional(),
       feedback: text.optional(),
+      option: z.string().max(1000).optional(),
     }),
   }),
   "session.undo": z.object({ id, scope: z.enum(["last", "all"]) }),

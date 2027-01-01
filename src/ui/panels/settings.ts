@@ -19,6 +19,7 @@ import { wideText } from "./trust.ts";
 import { updateSection } from "./updates.ts";
 import { closeLanguagesSection, languagesSection } from "./languages.ts";
 import { closeMcpSection, mcpSection } from "./mcp.ts";
+import { closeOutsideSection, outsideSection } from "./outside.ts";
 import { skillsSection } from "./skills.ts";
 
 const SUGGESTED = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"];
@@ -297,5 +298,5 @@ export function openSettings(): void {
   });
   const model = modelSection(settings, key.show, check.run);
   model.checkSlot.append(check.element);
-  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, mcpSection(), skillsSection(), projectSection(), limitsSection(), editorSection(), languagesSection(), looksSection(), updateSection()], onClose: () => { closeMcpSection(); closeLanguagesSection(); } });
+  openDialog({ title: "Settings", class: "settings", body: [model.element, key.element, outsideSection(), mcpSection(), skillsSection(), projectSection(), limitsSection(), editorSection(), languagesSection(), looksSection(), updateSection()], onClose: () => { closeMcpSection(); closeOutsideSection(); closeLanguagesSection(); } });
 }

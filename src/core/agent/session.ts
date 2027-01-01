@@ -20,6 +20,8 @@ import { checkNow } from "./check.ts";
 import { Processes } from "./processes.ts";
 import { type ActionHost, type Outcome, type Question, describeProcess, editFile, executeCommand, startProcess, readForModel, readWeb, useMcpTool } from "./actions.ts";
 import { resolveForWrite } from "./edits.ts";
+import { digest } from "./digest.ts";
+import { OutsideAgent, type OutsideSession } from "./outside.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
 import { type HelperTool, helperToolSpecs, runHelper } from "./helpers.ts";
 import { findSkills, type Skill, skillText } from "./skills.ts";
@@ -83,6 +85,8 @@ export class AgentSession {
   /** Rebuilt for each send, and when trust changes. */
   #system: { trusted: boolean; text: string } | null = null;
   /** The MCP tools of this turn. They change only from one send to the next. */
+  /** In place of Khula's own agent. */
+  readonly #outside: OutsideAgent | null;
   #mcp: McpOffer = { specs: [], tools: new Map(), left: "" };
 
   constructor(options: SessionOptions) {
@@ -93,6 +97,7 @@ export class AgentSession {
     this.#maxModelCalls = options.maxModelCalls;
     this.dir = sessionDir(options.deps.dataDir, options.root, options.data.id);
     this.log = new ActivityLog(this.dir);
+    this.#outside = options.data.outside ? new OutsideAgent(this.#forOutside(options.data as OutsideSession["data"])) : null;
   }
 
   get running(): boolean {
@@ -129,7 +134,7 @@ export class AgentSession {
     if (this.#closing) await this.#run;
     if (this.#controller && !this.#closing) return this.#sendWhileRunning(text, images, files);
     this.#assertIdle();
-    this.#project();
+    if (!this.#project().trusted && this.data.outside) throw new CoreError("untrusted", "Other agents run only in projects you have marked as trusted.");
     const controller = new AbortController();
     this.#controller = controller;
     const { data } = this;
@@ -138,7 +143,8 @@ export class AgentSession {
     data.updatedAt = new Date().toISOString();
     if (!data.transcript.some((item) => item.type === "user")) data.title = titleFrom(text) || titleFrom(files[0]?.name ?? "") || "Image";
     this.#system = null;
-    const skill = await this.#skillFor(text);
+    // An outside agent has skills and commands of its own.
+    const skill = this.#outside ? [] : await this.#skillFor(text);
     // Notes first: they are about what came before.
     const parts = [...this.#takeNotes(), ...this.#takeWaiting(), ...skill];
     // A new image is worth a new try: the last one may have been the problem.
@@ -197,6 +203,9 @@ export class AgentSession {
     if (mode !== "ask" && mode !== "plan" && mode !== "auto-edit") {
       throw new CoreError("bad-request", "Unknown mode.");
     }
+    if (mode === "plan" && this.data.outside) {
+      throw new CoreError("bad-request", `Plan mode works only with Khula's own agent. Ask ${this.data.outside.name} for a plan in words.`);
+    }
     if (mode === "auto-edit" && !this.#project().trusted) {
       throw new CoreError("untrusted", "Auto-edit works only in projects you have marked as trusted.");
     }
@@ -219,6 +228,9 @@ export class AgentSession {
     if (reply.feedback !== undefined && typeof reply.feedback !== "string") {
       throw new CoreError("bad-request", "Feedback must be text.");
     }
+    const offered = pending.request.kind === "agent" ? pending.request.options : [];
+    const option = reply.decision === "deny" ? undefined : offered.find(({ id }) => id === reply.option);
+    if (offered.length > 0 ? reply.decision !== "deny" && !option : reply.option !== undefined) throw new CoreError("bad-request", "Choose one of the options of this request.");
     if (reply.acceptedHunks !== undefined) {
       const { request } = pending;
       const count = request.kind === "edit" ? request.hunks.length : 0;
@@ -291,10 +303,17 @@ export class AgentSession {
   /** Ends all activity; the object must not be used afterwards. */
   async close(options: { remove: boolean }): Promise<void> {
     await this.stop();
+    await this.#outside?.close();
     this.#processes.stopAll();
     if (options.remove) this.#deleted = true;
     await this.#saving;
     if (options.remove) await rm(this.dir, { recursive: true, force: true });
+  }
+
+  /** The person changed or removed the outside agent: what runs must not go on as it was. */
+  async endOutside(): Promise<void> {
+    await this.stop();
+    await this.#outside?.close();
   }
 
   /** Writes the state as it is when the write begins, one write at a time. */
@@ -312,9 +331,9 @@ export class AgentSession {
   async #turn(signal: AbortSignal): Promise<void> {
     let ending: { level: "info" | "error"; text: string } | null = null;
     try {
-      await this.#offerMcp(signal);
+      if (!this.#outside) await this.#offerMcp(signal);
       for (;;) {
-        ending = await this.#loop(signal);
+        ending = this.#outside ? await this.#runOutside(this.#outside, signal) : await this.#loop(signal);
         if (ending?.level === "error" || !this.data.transcript.some(isWaiting)) break;
         if (ending) this.#notice(ending.level, ending.text);
         this.data.history.push({ role: "user", parts: [...this.#takeNotes(), ...this.#takeWaiting()] });
@@ -351,6 +370,29 @@ export class AgentSession {
     this.#controller = null;
     this.#closing = false;
     this.#emitStatus();
+  }
+
+  async #runOutside(agent: OutsideAgent, signal: AbortSignal): Promise<{ level: "info" | "error"; text: string } | null> {
+    const tooDear = await this.#mindSpending(signal);
+    return tooDear ? { level: "info", text: tooDear } : agent.run(signal);
+  }
+
+  #forOutside(data: OutsideSession["data"]): OutsideSession {
+    return {
+      root: this.root,
+      data,
+      deps: this.#deps,
+      host: (signal) => this.#host(signal),
+      add: (item) => this.#addItem(item),
+      emit: (item) => this.#emitItem(item),
+      emitStatus: () => this.#emitStatus(),
+      notice: (level, text) => this.#notice(level, text),
+      record: (kind, summary, detail) => this.#record(kind, summary, detail),
+      save: () => this.save(),
+      redact: (text) => this.#redact(text),
+      image: (id, type) => readImage(this.dir, { id, type }).then((image) => image.data, () => null),
+      tellLater: (text) => this.#sendWhileRunning(text, [], []),
+    };
   }
 
   /** Looks for skills, and reads the one that the message begins with, as in "/release 1.2". */
@@ -916,6 +958,7 @@ export class AgentSession {
   }
 
   #modelServer(): string {
+    if (this.data.outside) return `${this.data.outside.name}, which can send it on to its model`;
     const { provider, baseUrl } = this.#deps.getModel();
     return provider === "anthropic" ? "Anthropic" : baseUrl ? publicUrl(baseUrl) : "OpenAI";
   }
@@ -967,6 +1010,7 @@ export class AgentSession {
     this.#emitStatus();
     const what = question.kind === "edit" ? `edit ${question.path}` : question.kind === "command" ? `run ${question.command}`
       : question.kind === "mcp" ? `use ${question.server}: ${question.tool}` : question.kind === "read" ? `read ${question.path}` : question.kind === "web" ? `read ${question.url}`
+      : question.kind === "agent" ? `${question.agent}: ${question.about === "sign-in" ? "sign in" : question.command ? `run ${question.command}` : question.title}`
       : question.kind === "spending" ? `go on past the spending limit, at $${question.spentUsd.toFixed(2)}` : "plan";
     const by = signal.aborted ? "stop" : "person";
     await this.#record("permission", `${reply.decision === "deny" ? "Denied" : "Allowed"} by ${by}: ${what}`, { ...reply, by });
@@ -1013,7 +1057,8 @@ export class AgentSession {
     const trusted = this.#deps.getProject()?.trusted ?? false;
     const mode = this.#mode();
     const told = `${mode} ${trusted}`;
-    if (told !== data.toldMode) notes.push(modeNote(mode, trusted));
+    // What the modes mean is about the tools of Khula's own agent.
+    if (told !== data.toldMode && !data.outside) notes.push(modeNote(mode, trusted));
     data.toldMode = told;
     return notes.map((text) => ({ type: "text", text }));
   }
@@ -1055,6 +1100,7 @@ export class AgentSession {
   #status(): Omit<SessionState, "id" | "transcript"> {
     return {
       title: this.data.title,
+      agent: this.data.outside?.name ?? null,
       mode: this.#mode(),
       running: this.running,
       usage: this.data.usage,
@@ -1154,23 +1200,4 @@ function redactDeep(value: unknown, clean: (text: string) => string): unknown {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [clean(k), redactDeep(v, clean)]));
   }
   return value;
-}
-
-/** The conversation as text of limited length, keeping mostly the latest part. */
-function digest(history: Message[], maxChars: number): string {
-  const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)} [...]` : text);
-  const lines = history.flatMap((message): string[] => {
-    if (message.role === "assistant") {
-      return [
-        ...(message.text ? [`Assistant: ${clip(message.text, 4000)}`] : []),
-        ...message.toolCalls.map((c) => `Assistant called ${c.name}: ${clip(JSON.stringify(c.input), 600)}`),
-      ];
-    }
-    return message.parts.map((part) =>
-      part.type === "text" ? `Person: ${clip(part.text, 6000)}` : part.type === "image" ? "Person: [an image]" : `Tool result: ${clip(part.output, 800)}`);
-  });
-  const text = lines.join("\n");
-  if (text.length <= maxChars) return text;
-  const head = Math.floor(maxChars / 4);
-  return `${text.slice(0, head)}\n[... left out ...]\n${text.slice(text.length - (maxChars - head))}`;
 }

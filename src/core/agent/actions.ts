@@ -101,12 +101,19 @@ async function permit(host: ActionHost, action: {
   return null;
 }
 
-/** Reads a file for the model. One that usually holds secrets needs a yes each time, whatever the mode. */
+/** Reads a file for the model. */
 export async function readForModel(
   host: ActionHost, tool: Extract<ToolInput, { name: "read_file" }>,
 ): Promise<Outcome & { files: string[] }> {
+  const read = await readWhole(host, tool.input.path);
+  if ("status" in read) return { ...read, files: [] };
+  return { status: "done", output: numbered(read.content, tool.input.start_line, tool.input.end_line), files: [read.file] };
+}
+
+/** A file that usually holds secrets needs a yes each time, whatever the mode. */
+export async function readWhole(host: ActionHost, input: string): Promise<{ file: string; content: string } | Outcome> {
   const workspace = host.workspace();
-  const target = await workspace.resolve(tool.input.path);
+  const target = await workspace.resolve(input);
   const file = target.relative;
   /** Both names count: a link can give a key file a harmless name, and the other way round. */
   const named = (at: { absolute: string }): boolean =>
@@ -118,17 +125,17 @@ export async function readForModel(
   if (secret) {
     if (!(await workspace.exists(file))) throw new CoreError("not-found", `${file} does not exist.`);
     const reply = await host.ask({ kind: "read", path: file, reason: byName ? "name" : "private-key", server: host.modelServer() });
-    if (host.signal.aborted) return { ...denied(STOPPED), files: [] };
+    if (host.signal.aborted) return denied(STOPPED);
     if (reply.decision === "deny") {
       const feedback = reply.feedback?.trim();
-      return { ...denied(`The person did not allow you to read ${file}, which may hold passwords or keys.${feedback ? ` They said: ${feedback}` : ""} Do not try to get its content another way.`), files: [] };
+      return denied(`The person did not allow you to read ${file}, which may hold passwords or keys.${feedback ? ` They said: ${feedback}` : ""} Do not try to get its content another way.`);
     }
     if ((await workspace.resolve(file)).absolute !== target.absolute) {
       throw new CoreError("conflict", `${file} now leads to another file, so it was not read.`);
     }
     content = (await workspace.read(file)).content;
   }
-  return { status: "done", output: numbered(content ?? "", tool.input.start_line, tool.input.end_line), files: [file] };
+  return { file, content: content ?? "" };
 }
 
 interface OldFile {
@@ -235,7 +242,7 @@ export async function editFile(
 }
 
 /** The same rules decide for a command that ends and for one that keeps running. */
-function permitCommand(host: ActionHost, command: string, reason: string, keepsRunning: boolean): Promise<Outcome | null> {
+export function permitCommand(host: ActionHost, command: string, reason: string, keepsRunning: boolean): Promise<Outcome | null> {
   return permit(host, {
     what: `${keepsRunning ? "Start" : "Run"} ${command}`,
     noun: "command",

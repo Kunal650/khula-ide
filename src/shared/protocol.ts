@@ -107,6 +107,7 @@ export interface Settings {
   limits: Limits;
   /** Those that the person added. */
   languageServers: LanguageServerConfig[];
+  outsideAgents: OutsideAgentInfo[];
 }
 
 /** Set by the person, for all projects. null: no limit. */
@@ -165,6 +166,8 @@ export interface Usage {
 export interface SessionSummary {
   id: string;
   title: string;
+  /** Name of the outside agent, if it is not Khula's own. */
+  agent?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -206,10 +209,32 @@ export type PermissionRequest = { id: string; sessionId: string } & (
       description: string;
       input: unknown;
     }
+  /** An outside agent asks before it does something itself, or how to sign in. All of it is the agent's word. */
+  | {
+      kind: "agent";
+      agent: string;
+      about: "action" | "sign-in";
+      title: string;
+      /** The command, when the agent names one. */
+      command?: string;
+      changes: { path: string; isNewFile: boolean; hunks: DiffHunk[]; outside: boolean }[];
+      /** What the agent gives its tool, as JSON. */
+      input: string;
+      /** The ways to say yes. The reply names one. */
+      options: AgentOption[];
+    }
 );
+export interface AgentOption {
+  id: string;
+  label: string;
+  /** The agent will then not ask again for what is like it. */
+  always: boolean;
+}
 
 export interface PermissionReply {
   decision: "allow" | "allow-always" | "deny";
+  /** Outside agents only, and needed for a yes: the id of the chosen option. */
+  option?: string;
   /** Edit only: apply just these hunks. Missing means all of them. */
   acceptedHunks?: number[];
   /** Deny only: what the agent should do instead. */
@@ -275,6 +300,8 @@ export interface RunningProcess {
 export interface SessionState {
   id: string;
   title: string;
+  /** Name of the outside agent that works here. null: Khula's own agent. */
+  agent: string | null;
   mode: AgentMode;
   running: boolean;
   transcript: TranscriptItem[];
@@ -363,6 +390,26 @@ export interface LanguageServerConfig {
   /** On the PATH, or a full path. */
   command: string;
   args: string[];
+}
+/**
+ * Another coding agent: a program on the person's computer that speaks the
+ * Agent Client Protocol (ACP). In the person's own settings; a project cannot
+ * add one. Runs only in trusted folders.
+ */
+export interface OutsideAgentConfig {
+  name: string;
+  /** On the PATH, or a full path. */
+  command: string;
+  args: string[];
+  /** Environment variables that are no secret, such as settings of the agent. */
+  env: Record<string, string>;
+  /** Names of the environment variables that hold a secret. */
+  secretNames: string[];
+}
+export interface OutsideAgentInfo {
+  config: OutsideAgentConfig;
+  /** Secrets that have no value now, for example after a restart in a browser. */
+  missingSecrets: string[];
 }
 /** Text of a file that was in an editor and not saved. */
 export interface Draft {
@@ -541,13 +588,18 @@ export interface Methods {
   "settings.setLimits": [Limits, Settings];
   /** Replaces the whole list. Servers that changed start again when a file of theirs opens. */
   "settings.setLanguageServers": [LanguageServerConfig[], Settings];
+  /** Adds or replaces the outside agent of that name. Secrets left out keep their value while the command stays the same. */
+  "settings.saveAgent": [{ config: OutsideAgentConfig; secrets?: Record<string, string> }, Settings];
+  /** Also ends it where it is at work. Its sessions stay and can be read. */
+  "settings.removeAgent": [{ name: string }, Settings];
   /** How many sessions, of all projects, such a `keepDays` would delete now. */
   "settings.countOld": [{ days: number }, { count: number }];
   /** The key is for the server at this address only. An empty key removes the stored one. */
   "settings.setKey": [{ provider: ProviderId; baseUrl?: string; key: string }, Settings];
 
   "session.list": [{ query?: string }, SessionSummary[]];
-  "session.create": [Record<string, never>, SessionState];
+  /** `agent`: the name of an outside agent. Without it, Khula's own agent works in the session. */
+  "session.create": [{ agent?: string }, SessionState];
   "session.open": [{ id: string }, SessionState];
   "session.delete": [{ id: string }, null];
   "session.setMode": [{ id: string; mode: AgentMode }, null];

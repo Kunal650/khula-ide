@@ -1,5 +1,5 @@
 /** Questions in the terminal. Nothing counts as a yes except a clear yes to the question on the screen. */
-import type { PermissionReply, PermissionRequest } from "../shared/protocol.ts";
+import type { AgentOption, PermissionReply, PermissionRequest } from "../shared/protocol.ts";
 import { exact, shown, warnings } from "./text.ts";
 
 export interface Question {
@@ -8,6 +8,8 @@ export interface Question {
   prompt: string;
   /** Whether "a" is an answer. */
   always: boolean;
+  /** Each has a number, which is the answer that picks it. */
+  options?: AgentOption[];
 }
 
 const indent = (text: string): string[] => text.split("\n").map((line) => `    ${line}`);
@@ -69,6 +71,29 @@ export function questionFor(request: PermissionRequest): Question {
         prompt: "y = once, a = always this tool, n = no", always: true,
       };
     }
+    case "agent": {
+      const { agent, about, title, command, changes, input, options } = request;
+      const lines = about === "sign-in"
+        ? [`Sign in to ${shown(agent)}?`, ...indent(exact(title)), "The agent does this by itself. It may open a page in your browser."]
+        : [
+          `${shown(agent)} wants to do this by itself: ${exact(title)}`,
+          ...(command === undefined ? [] : indent(exact(command))),
+          ...changes.flatMap((change) => [
+            `  ${change.isNewFile ? "New file" : "Change"}: ${exact(change.path)}${change.outside ? " (not a file of this project)" : ""}`,
+            ...change.hunks.flatMap((hunk) => hunk.lines.map((line) => `  ${line.slice(0, 1)} ${exact(line.slice(1))}`)),
+          ]),
+          ...(input && changes.length === 0 ? ["Its input:", ...indent(exact(input))] : []),
+          "Khula shows what the agent says. It cannot check what the agent then does.",
+        ];
+      return {
+        lines: [
+          ...lines,
+          ...options.map((option, i) => `  ${i + 1} = ${shown(option.label)}${option.always ? " (it will not ask again for the like)" : ""}`),
+          ...warnings([title, command ?? "", input, ...changes.flatMap((change) => [change.path, ...change.hunks.flatMap((hunk) => hunk.lines.filter((line) => line.startsWith("+")))])].join("\n")),
+        ],
+        prompt: "a number = allow it that way, n = no", always: false, options,
+      };
+    }
     case "spending": return {
       lines: [`Go on spending? This session has cost about ${money(request.spentUsd)}, and your limit is ${money(request.limitUsd)}. If you go on, the agent asks again after another ${money(request.limitUsd)}.`],
       prompt: "y = go on, n = stop", always: false,
@@ -77,8 +102,15 @@ export function questionFor(request: PermissionRequest): Question {
 }
 
 /** Anything else than a clear yes is a no, and goes to the agent as the reason. */
-export function replyFrom(line: string, always: boolean): PermissionReply {
+export function replyFrom(line: string, { always, options }: Pick<Question, "always" | "options">): PermissionReply {
   const answer = line.trim();
+  if (options) {
+    const once = options.filter((option) => !option.always);
+    // A yes is clear only when there is one way to allow it just this time.
+    const option = /^\d{1,2}$/.test(answer) ? options[Number(answer) - 1] : /^(y|yes)$/i.test(answer) && once.length === 1 ? once[0] : undefined;
+    if (option) return { decision: "allow", option: option.id };
+    return /^(n|no|y|yes|\d*)$/i.test(answer) ? { decision: "deny" } : { decision: "deny", feedback: answer };
+  }
   if (/^(y|yes)$/i.test(answer)) return { decision: "allow" };
   if (always && /^(a|always)$/i.test(answer)) return { decision: "allow-always" };
   if (/^(n|no|a|always)?$/i.test(answer)) return { decision: "deny" };

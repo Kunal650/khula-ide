@@ -19,6 +19,8 @@ export interface AppState {
   session: SessionMeta | null;
   /** Mode for the next session, before one exists. */
   draftMode: AgentMode;
+  /** The outside agent for the next session, or null for Khula's own. */
+  draftAgent: string | null;
   /** Requests waiting in sessions other than the open one: session id -> count. */
   waitingElsewhere: Readonly<Record<string, number>>;
   sideView: SideView;
@@ -34,6 +36,7 @@ export const store = new Store<AppState>({
   gitError: null,
   session: null,
   draftMode: "ask",
+  draftAgent: null,
   waitingElsewhere: {},
   sideView: "files",
   cursor: null,
@@ -51,5 +54,8 @@ export const filesChanged = new Emitter<string[]>();
 export const reconnected = new Emitter<void>();
 /** A different project is now open, or none. */
 export const projectSwitched = new Emitter<void>();
+
+/** The outside agent of this conversation, or null for Khula's own. */
+export const currentAgent = (): string | null => (store.state.session ? store.state.session.agent : store.state.draftAgent);
 
 export const currentMode = (): AgentMode => store.state.session?.mode ?? store.state.draftMode;

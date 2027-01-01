@@ -5,7 +5,7 @@ import { icon } from "../lib/icons.ts";
 import { label } from "../lib/visible.ts";
 import { confirmDanger } from "../parts/dialog.ts";
 import { newSession, stopProcess, undo } from "../session.ts";
-import { store, transcript } from "../state.ts";
+import { currentAgent, store, transcript } from "../state.ts";
 import { openActivity } from "./activity.ts";
 import { composer, focusComposer } from "./composer.ts";
 import { openFile } from "./editor.ts";
@@ -142,6 +142,12 @@ export function agentPanel(): HTMLElement {
   const updateIntro = (): void => {
     const { project, settings } = store.state;
     intro.hidden = transcript.items.length > 0 || Boolean(store.state.session?.pending.length);
+    const agent = currentAgent();
+    if (agent !== null) {
+      return fill(intro, h("h3", null, "Work with ", label(agent)),
+        h("p", null, "It is a program of its own with your rights, its own model and its own bill. Khula shows what it says and does, and asks you when it asks. What it does without asking, Khula can neither stop nor undo."),
+        h("p", null, "For Khula\u2019s own agent, pick a model in the menu below."));
+    }
     if (settings && !modelReady(settings)) {
       return fill(intro, h("h3", null, "Connect an AI model"),
         h("p", null, "The agent needs one before it can work: Claude, Gemini, OpenAI, or a free one on this computer."),
@@ -154,7 +160,7 @@ export function agentPanel(): HTMLElement {
         h("button", { type: "button", class: "file-link", onclick: () => void openFile(project.instructionsFile ?? "") }, label(project.instructionsFile)), ".") : null);
   };
   transcript.changed.on(updateIntro);
-  store.watch((s) => [s.project, s.settings, s.session?.pending], updateIntro);
+  store.watch((s) => [s.project, s.settings, s.session?.pending, s.session?.agent, s.draftAgent], updateIntro);
 
   return h("div", { class: "panel" },
     h("header", { class: "panel-head" }, title, h("div", { class: "tools" },

@@ -46,8 +46,13 @@ export function createAgentService(deps: AgentDeps, opts: AgentServiceOptions = 
 
   return {
     "session.list": async ({ query }) => listSessions(deps.dataDir, root(), query),
-    "session.create": async () => {
-      const session = make(root());
+    "session.create": async ({ agent }) => {
+      const projectRoot = root();
+      if (agent !== undefined) {
+        if (!deps.outsideAgent(agent)) throw new CoreError("not-found", `There is no agent "${agent}" in Settings.`);
+        if (!deps.getProject()?.trusted) throw new CoreError("untrusted", "Other agents run only in projects you have marked as trusted.");
+      }
+      const session = make(projectRoot, newSession(agent));
       open.set(session.dir, Promise.resolve(session));
       await session.save();
       return session.state();
@@ -85,6 +90,10 @@ export function createAgentService(deps: AgentDeps, opts: AgentServiceOptions = 
     },
     "session.undo": async ({ id, scope }) => ({ restored: await (await get(id)).undo(scope) }),
     "session.activity": async ({ id }) => (await get(id)).log.read(),
+    outsideAgentChanged: async (name) => {
+      const sessions = await Promise.allSettled(open.values());
+      await Promise.all(sessions.map((s) => (s.status === "fulfilled" && s.value.data.outside?.name === name ? s.value.endOutside() : null)));
+    },
     oldSessions: async (days, remove) => {
       // One that is open here is in use, however long it has been quiet.
       let count = 0;

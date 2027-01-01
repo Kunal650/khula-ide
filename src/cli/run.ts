@@ -32,18 +32,18 @@ export async function runTask(api: Api, args: RunArgs, screen: Screen, stop: Abo
     screen.tell("If you trust it, the agent follows its instruction files, and can run commands that you approve.");
     screen.tell("Without trust it can still read, and propose edits.");
     const answer = await screen.ask("Trust this folder? y = yes, n = no", stop).catch(() => "");
-    if (replyFrom(answer, false).decision === "allow") project = await api.call("project.trust", { trusted: true });
+    if (replyFrom(answer, { always: false }).decision === "allow") project = await api.call("project.trust", { trusted: true });
   }
   if (stop.aborted) return FAILED;
   if (!project.trusted) screen.tell("This folder is not trusted: no commands, no MCP tools, no project instructions.", "dim");
   const { model } = await api.call("settings.get");
   const latest = args.resume ? (await api.call("session.list", {}))[0] : undefined;
   if (args.resume && !latest) screen.tell("There is no earlier session in this folder. This is a new one.", "dim");
-  const session = latest ? await api.call("session.open", { id: latest.id }) : await api.call("session.create", {});
+  const session = latest ? await api.call("session.open", { id: latest.id }) : await api.call("session.create", args.agent ? { agent: args.agent } : {});
   const { id } = session;
   if (session.running) throw new Error("The agent is still working in that session.");
   await api.call("session.setMode", { id, mode: args.mode });
-  screen.tell(`${shown(project.name)}, ${shown(model.model)}, mode ${args.mode}${latest ? `, going on with ${oneLine(latest.title, 60)}` : ""}`, "dim");
+  screen.tell(`${shown(project.name)}, ${shown(session.agent ?? model.model)}, mode ${args.mode}${latest ? `, going on with ${oneLine(latest.title, 60)}` : ""}`, "dim");
 
   const done = Promise.withResolvers<void>();
   const answered = new Set<string>();
@@ -58,14 +58,14 @@ export async function runTask(api: Api, args: RunArgs, screen: Screen, stop: Abo
     const question = questionFor(request);
     show.endLine();
     for (const [i, line] of question.lines.entries()) {
-      screen.tell(line, i === 0 ? "bold" : /^Careful:/.test(line) ? "warn" : request.kind !== "edit" ? undefined : line.startsWith("  + ") ? "add" : line.startsWith("  - ") ? "remove" : undefined);
+      screen.tell(line, i === 0 ? "bold" : /^Careful:/.test(line) ? "warn" : request.kind !== "edit" && request.kind !== "agent" ? undefined : line.startsWith("  + ") ? "add" : line.startsWith("  - ") ? "remove" : undefined);
     }
     let reply = NOBODY;
     if (screen.ask) {
       const signal = AbortSignal.any([stop, open.signal]);
       const line = await screen.ask(question.prompt, signal).catch(() => null);
       if (line === null) return; // Taken back: the turn was stopped.
-      reply = replyFrom(line, question.always);
+      reply = replyFrom(line, question);
     } else {
       unanswered = true;
       screen.tell("Denied, because nobody can answer here.", "warn");
@@ -114,7 +114,8 @@ export async function runTask(api: Api, args: RunArgs, screen: Screen, stop: Abo
     screen.tell(`Changed: ${end.changedFiles.map(({ path }) => shown(path)).join(", ")}. To undo it, open this session in Khula's window.`, "dim");
   }
   const cost = end.usage.estimatedCostUsd;
-  screen.tell(`${end.usage.inputTokens + end.usage.cacheReadTokens + end.usage.cacheWriteTokens} tokens in, ${end.usage.outputTokens} out${cost === null ? ", cost unknown" : cost > 0 ? `, about $${cost.toFixed(4)}` : ""}`, "dim");
+  if (end.agent) screen.tell(cost === null ? `${shown(end.agent)} does not say what this cost` : `About $${cost.toFixed(4)}, as ${shown(end.agent)} says`, "dim");
+  else screen.tell(`${end.usage.inputTokens + end.usage.cacheReadTokens + end.usage.cacheWriteTokens} tokens in, ${end.usage.outputTokens} out${cost === null ? ", cost unknown" : cost > 0 ? `, about $${cost.toFixed(4)}` : ""}`, "dim");
   return stop.aborted || show.failed ? FAILED : unanswered ? UNANSWERED : FINISHED;
 }
 

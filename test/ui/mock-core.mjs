@@ -85,7 +85,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   let rules = { allow: ["npm test"], deny: ["rm -rf *"] };
   let settings = {
     model: { provider: "anthropic", model: "claude-opus-5-6" },
-    savedModels: [{ provider: "anthropic", model: "claude-opus-5-6" }], keyedServers: hasKey ? ["https://api.anthropic.com"] : [], keysPersisted: false, languageServers: [],
+    savedModels: [{ provider: "anthropic", model: "claude-opus-5-6" }], keyedServers: hasKey ? ["https://api.anthropic.com"] : [], keysPersisted: false, languageServers: [], outsideAgents: [],
     limits: { spendUsd: null, keepDays: null },
   };
   let git = [
@@ -236,6 +236,16 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       s.processes = [{ id: "p1", command: "npm run dev", startedAt: now() }];
       started("done", "Listening on http://localhost:5173\n\nProcess p1 is running.");
       await say(s, "The server runs.");
+    } else if (s.agent) {
+      const signIn = await ask(s, { kind: "agent", agent: s.agent, about: "sign-in", title: "Google account: opens a page", changes: [], input: "", options: [{ id: "google", label: "Google account", always: false }] });
+      if (signIn?.option !== "google") return finish(s);
+      const edit = tool(s, "edit", "Edit price.ts", { filePath: "/work/basket/src/price.ts" });
+      const options = [{ id: "once", label: "Allow once", always: false }, { id: "always", label: "Always <b>allow</b>", always: true }];
+      const yes = await ask(s, { kind: "agent", agent: s.agent, about: "action", title: "Edit price.ts", changes: [{ path: "src/price.ts", isNewFile: false, outside: false, hunks: HUNKS }, { path: "/etc/hosts", isNewFile: true, outside: true, hunks: [] }], input: "{}", options });
+      if (!yes) return finish(s, edit);
+      edit(yes.decision === "deny" ? "denied" : "done", "");
+      const run = await ask(s, { kind: "agent", agent: s.agent, about: "action", title: "Look around", command: "ls\u200b -la", changes: [], input: "{\n  \"command\": \"ls\"\n}", options });
+      if (run) await say(s, `The answer was ${run.option ?? run.feedback}.`);
     } else if (/helpers/.test(text)) {
       const item = { type: "tool", id: randomUUID(), name: "ask_helpers", title: "Ask helpers: Prices; Tests", input: { tasks: [] }, status: "running", at: now() };
       put(s, { ...item, output: "Prices: Read src/price.ts\nTests: Search for \"<b>total</b>\"" });
@@ -297,9 +307,9 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     sendStatus(s);
   }
 
-  const makeSession = (title = "") => {
+  const makeSession = (title = "", agent = null) => {
     const s = {
-      id: randomUUID(), title, mode: "ask", running: false, transcript: [], activity: [], changedFiles: [], lastChange: null, pending: [], processes: [],
+      id: randomUUID(), title, agent, mode: "ask", running: false, transcript: [], activity: [], changedFiles: [], lastChange: null, pending: [], processes: [],
       usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedCostUsd: 0 },
       createdAt: now(), updatedAt: now(),
     };
@@ -527,6 +537,13 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       servers = [...servers.slice(0, 2), ...languageServers.map(({ name }) => ({ server: name, state: "off" }))];
       return (settings = { ...settings, languageServers });
     },
+    "settings.saveAgent": ({ config, secrets = {} }) => {
+      if (config.command.startsWith("./")) fail("bad-request", "Give the name of a program on your PATH, or its full path.");
+      const next = { config, missingSecrets: config.secretNames.filter((name) => !secrets[name]) };
+      const others = settings.outsideAgents.filter((other) => other.config.name !== config.name);
+      return (settings = { ...settings, outsideAgents: [...others, next] });
+    },
+    "settings.removeAgent": ({ name }) => (settings = { ...settings, outsideAgents: settings.outsideAgents.filter((other) => other.config.name !== name) }),
     "settings.countOld": ({ days }) => ({ count: days < 100 ? 3 : 0 }),
     "settings.setKey": ({ provider, baseUrl, key }) => {
       const server = provider === "anthropic" ? "https://api.anthropic.com" : new URL(baseUrl).origin;
@@ -536,8 +553,8 @@ export async function startMock({ port = 0, project = null, trusted = false, has
     "session.list": ({ query = "" }) => [...sessions.values()]
       .filter((s) => s.title.toLowerCase().includes(query.toLowerCase()))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-      .map(({ id, title, createdAt, updatedAt }) => ({ id, title, createdAt, updatedAt })),
-    "session.create": () => { needProject(); return state(makeSession()); },
+      .map(({ id, title, createdAt, updatedAt, agent }) => ({ id, title, createdAt, updatedAt, ...(agent && { agent }) })),
+    "session.create": ({ agent }) => { needProject(); return state(makeSession("", agent)); },
     "session.open": ({ id }) => state(session(id)),
     "session.delete": ({ id }) => { sessions.delete(id); return null; },
     "session.setMode": ({ id, mode }) => { session(id).mode = mode; sendStatus(session(id)); return null; },

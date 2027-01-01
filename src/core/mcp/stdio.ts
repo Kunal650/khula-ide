@@ -1,4 +1,4 @@
-/** A local MCP server: a child process that speaks JSON lines on stdin and stdout. */
+/** A local MCP server, or an outside agent: a child process that speaks JSON lines on stdin and stdout. */
 import type { ChildProcessByStdio } from "node:child_process";
 import type { Readable, Writable } from "node:stream";
 import { type JSONRPCMessage, parseJSONRPCMessage, serializeMessage, type Transport } from "@modelcontextprotocol/client";
@@ -16,9 +16,13 @@ export interface LocalOptions {
   args: string[];
   cwd: string;
   env: NodeJS.ProcessEnv;
+  /** What to call the program when something goes wrong. Default: a server that speaks MCP. */
+  called?: { it: string; speaks: string };
+  /** Throws for what is not a message. Default: as MCP wants it. */
+  parse?: (value: unknown) => JSONRPCMessage;
 }
 
-export function localServer(options: LocalOptions): ServerLink {
+export function localServer(options: LocalOptions): ServerLink & Transport {
   return new LocalServer(options);
 }
 
@@ -54,6 +58,10 @@ class LocalServer implements ServerLink, Transport {
     this.#options = options;
   }
 
+  get #it(): string {
+    return this.#options.called?.it ?? "server";
+  }
+
   stderr(): string {
     return this.#stderr;
   }
@@ -63,7 +71,7 @@ class LocalServer implements ServerLink, Transport {
   }
 
   start(): Promise<void> {
-    if (this.#child || this.#closed) return Promise.reject(new Error("The server was already started."));
+    if (this.#child || this.#closed) return Promise.reject(new Error(`The ${this.#it} was already started.`));
     const { command, args, cwd, env } = this.#options;
     return new Promise((resolve, reject) => {
       const child = startProgram(command, args, { cwd, env, stdio: ["pipe", "pipe", "pipe"] }) as ChildProcessByStdio<Writable, Readable, Readable>;
@@ -96,8 +104,8 @@ class LocalServer implements ServerLink, Transport {
 
   async send(message: JSONRPCMessage): Promise<void> {
     const stdin = this.#child?.stdin;
-    if (!stdin?.writable || this.#closed) throw new Error("The server is not running.");
-    if (stdin.writableLength > MAX_MESSAGE) return this.#giveUp("The server does not read what it is sent.");
+    if (!stdin?.writable || this.#closed) throw new Error(`The ${this.#it} is not running.`);
+    if (stdin.writableLength > MAX_MESSAGE) return this.#giveUp(`The ${this.#it} does not read what it is sent.`);
     stdin.write(serializeMessage(message));
   }
 
@@ -131,7 +139,7 @@ class LocalServer implements ServerLink, Transport {
       const part = chunk.subarray(from, end < 0 ? undefined : end);
       this.#line.push(part);
       this.#lineSize += part.length;
-      if (this.#lineSize > MAX_MESSAGE) return this.#giveUp("The server sent a message that is too large.");
+      if (this.#lineSize > MAX_MESSAGE) return this.#giveUp(`The ${this.#it} sent a message that is too large.`);
       if (end < 0) return;
       const line = this.#line.length === 1 ? part : Buffer.concat(this.#line);
       this.#line = [];
@@ -146,7 +154,7 @@ class LocalServer implements ServerLink, Transport {
     if (line[0] === 0x7b) {
       let message: JSONRPCMessage | undefined;
       try {
-        message = parseJSONRPCMessage(JSON.parse(line.toString("utf8")));
+        message = (this.#options.parse ?? parseJSONRPCMessage)(JSON.parse(line.toString("utf8")));
       } catch {
         this.#junk += 2_000; // Costs more to look at than a line of text.
       }
@@ -161,7 +169,7 @@ class LocalServer implements ServerLink, Transport {
       }
     }
     this.#junk += line.length + 1;
-    if (this.#junk > MAX_JUNK) this.#giveUp("The program sends output that is not MCP.");
+    if (this.#junk > MAX_JUNK) this.#giveUp(`The program sends output that is not ${this.#options.called?.speaks ?? "MCP"}.`);
   }
 
   #giveUp(reason: string): void {

@@ -1,6 +1,6 @@
 /** The user's MCP servers in Settings: state, tools, and a form to add or change one. */
 import type { McpServerConfig, McpServerState } from "../../shared/protocol.ts";
-import { append, fill, h, uid } from "../lib/dom.ts";
+import { fill, h, uid } from "../lib/dom.ts";
 import type { Child } from "../lib/dom.ts";
 import { icon } from "../lib/icons.ts";
 import { errorText, rpc } from "../lib/rpc.ts";
@@ -8,7 +8,7 @@ import { label } from "../lib/visible.ts";
 import { announce } from "../parts/announce.ts";
 import { confirmDanger } from "../parts/dialog.ts";
 import { store } from "../state.ts";
-import { field, outcome } from "./form.ts";
+import { field, outcome, secretRows } from "./form.ts";
 
 const STATES: Record<McpServerState["state"], string> = {
   off: "Off", connecting: "Connecting\u2026", ready: "Connected", failed: "Not connected",
@@ -155,39 +155,7 @@ function serverForm(
   const original = JSON.stringify(target());
   const isMoved = (): boolean => config !== undefined && JSON.stringify(target()) !== original;
 
-  // -------------------------------------------------------------- secrets
-
-  interface Row { element: HTMLElement; name: HTMLInputElement; value: HTMLInputElement; hasValue: boolean }
-  const rows: Row[] = [];
-  const rowList = h("div", { class: "secret-rows" });
-  const addRow = (secret: string, hasValue: boolean): Row => {
-    const row: Row = {
-      hasValue,
-      name: h("input", { ...text, value: secret, "aria-label": "Name of the secret" }),
-      value: h("input", { type: "password", autocomplete: "off", spellcheck: "false", "aria-label": `Value${secret ? ` of ${secret}` : ""}` }),
-      element: h("div", { class: "secret-row" }),
-    };
-    row.name.addEventListener("input", () => {
-      row.value.setAttribute("aria-label", `Value of ${row.name.value.trim() || "the secret"}`);
-      sync();
-    });
-    append(row.element, [row.name, row.value, h("button", { type: "button", class: "icon-button", "aria-label": `Remove ${secret || "this secret"}`, onclick: () => {
-      rows.splice(rows.indexOf(row), 1);
-      row.element.remove();
-      addSecret.focus();
-    } }, icon("close"))]);
-    const first = secret;
-    row.value.placeholder = "Value";
-    row.element.addEventListener("sync", () => {
-      const kept = row.hasValue && !isMoved() && row.name.value.trim() === first;
-      row.value.placeholder = kept ? "Saved. Leave empty to keep it." : row.hasValue ? "Enter the value again" : "Value";
-    });
-    rows.push(row);
-    rowList.append(row.element);
-    return row;
-  };
-  const addSecret = h("button", { type: "button", class: "button button-small", onclick: () => { addRow("", false).name.focus(); sync(); } }, "Add a secret");
-  for (const secret of config?.secretNames ?? []) addRow(secret, !server?.missingSecrets.includes(secret));
+  const rows = secretRows(config?.secretNames ?? [], server?.missingSecrets ?? [], isMoved, () => sync());
 
   const commandField = field("Program", command, "Its name if it is on your PATH, or its full path.");
   const argsField = field("Arguments, one per line", args, "These are saved as plain text and shown in Khula. Put passwords and tokens under secrets.");
@@ -205,21 +173,14 @@ function serverForm(
     secretsHint.textContent = `${remote ? "Sent as headers, such as Authorization with the value \u201cBearer\u201d and a token." : "Given to the program as environment variables, such as API_TOKEN."} ${persisted
       ? "Values are encrypted with a key that your system\u2019s keychain keeps."
       : "Values are kept in memory only: you enter them again after Khula stops."} They are never shown again.`;
-    movedNote.hidden = !(isMoved() && rows.some((row) => row.hasValue));
-    for (const row of rows) row.element.dispatchEvent(new Event("sync"));
+    movedNote.hidden = !(isMoved() && rows.hasValues());
+    rows.sync();
   };
   for (const input of [command, args, url]) input.addEventListener("input", sync);
   sync();
 
   const save = (): void => {
-    const secrets: Record<string, string> = {};
-    const secretNames: string[] = [];
-    for (const row of rows) {
-      const secret = row.name.value.trim();
-      if (!secret && !row.value.value) continue;
-      secretNames.push(secret);
-      if (row.value.value) secrets[secret] = row.value.value.trim();
-    }
+    const { secrets, secretNames } = rows.read();
     void status.run(async () => {
       if (!config && taken.has(name.value.trim())) throw new Error("There is already a server with this name.");
       if (secretNames.includes("")) throw new Error("Give each secret a name.");
@@ -233,7 +194,7 @@ function serverForm(
     field("Name", name, config ? "To use another name, add a new server." : "Lowercase letters, digits, \u201c-\u201d and \u201c_\u201d. Its tools and rules start with this name."),
     field("Kind", kind), commandField, argsField, urlField,
     h("div", { class: "field", role: "group", "aria-labelledby": legendId },
-      h("span", { class: "field-title", id: legendId }, "Secrets"), h("p", { class: "hint-text" }, secretsHint), rowList, movedNote, h("div", null, addSecret)),
+      h("span", { class: "field-title", id: legendId }, "Secrets"), h("p", { class: "hint-text" }, secretsHint), rows.list, movedNote, h("div", null, rows.add)),
     h("div", { class: "row" }, h("button", { type: "submit", class: "button button-primary" }, "Save server"),
       h("button", { type: "button", class: "button", onclick: close }, "Cancel"), status.element));
 }

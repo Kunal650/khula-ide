@@ -24,6 +24,10 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 - **MCP servers.** Only you can add one; a project cannot. Every tool call shows its full
   input and waits for approval, unless you always allow that tool. Secrets are tied to
   the exact command or address you entered them for.
+- **Other agents.** Only you can add one; a project cannot. It starts only in a folder you trust. What it asks for waits for you, and a
+  deny rule refuses a command that it names. Your allow rules do not count for it, and auto-edit says yes only to edits whose changes it shows,
+  to ordinary files of the project. Files it reads or writes through Khula pass the same checks as those of
+  Khula's agent. It gets the secrets you entered for that exact program, and not your model keys, MCP servers or skills.
 - **Signing in to an MCP server.** You see which site the server sends you to before it opens. Khula listens on 127.0.0.1 only
   while you sign in, checks that the answer belongs to that sign-in, and sends the token to that server alone. It is kept
   like a key: encrypted by the desktop app, in memory only in the browser version.
@@ -56,6 +60,10 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 - **A local MCP server is a program that runs as you.** Khula controls when its tools are
   used, not what the program does. The same goes for what a remote server does with
   the input it gets.
+- **Another agent is a program that runs as you.** It can read, change and send anything you can, without asking Khula. Whether it asks depends on
+  the agent and its own settings: opencode, for one, asks only when told to, which the form in Settings does for it, and Claude Code starts in a mode in which it decides for itself, which Khula changes to the one that asks. Khula shows what the agent says it
+  will do and cannot check that it does just that. Edits it makes without asking cannot be undone here; Khula says so when the agent reports them.
+  The spending limit is checked only before each message, with the cost that the agent reports, if it does.
 - **Deny rules match text.** They catch many disguises, but a script or a variable can
   still hide a command. Use them as a guard rail, not as a wall.
 - **Keys in environment variables.** On Linux, a command running as you can read the

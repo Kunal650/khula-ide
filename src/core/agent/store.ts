@@ -8,6 +8,7 @@ import {
 } from "../../shared/protocol.ts";
 import { whileInUse } from "../workspace/atomic.ts";
 import type { Message, ToolResult } from "../providers/types.ts";
+import type { OutsideData } from "./outside.ts";
 
 /** A file as it was before one request changed it. */
 export interface Checkpoint extends CheckpointFile {
@@ -52,6 +53,9 @@ export interface SessionData {
   /** The person agreed to spend up to this much, in US dollars. */
   spendingAllowed: number;
 
+  /** Set when an outside agent works here in place of Khula's own. */
+  outside: OutsideData | null;
+
   /** For the activity log: what the current model server has been sent. */
   endpoint: string;
   filesInHistory: string[];
@@ -66,7 +70,8 @@ export function newId(): string {
   return `${stamp}-${randomBytes(6).toString("hex")}`;
 }
 
-export function newSession(): SessionData {
+/** `outside`: the name of an outside agent. */
+export function newSession(outside?: string): SessionData {
   const now = new Date().toISOString();
   return {
     version: 1,
@@ -76,7 +81,7 @@ export function newSession(): SessionData {
     updatedAt: now,
     mode: "ask",
     transcript: [],
-    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedCostUsd: 0 },
+    usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, estimatedCostUsd: outside ? null : 0 },
     checkpoints: [],
     history: [],
     results: [],
@@ -90,6 +95,7 @@ export function newSession(): SessionData {
     noImagesAt: "",
     rawEpoch: 0,
     spendingAllowed: 0,
+    outside: outside ? { name: outside, session: "", sent: 0, costBefore: 0, cost: 0 } : null,
     endpoint: "",
     filesInHistory: [],
     newFiles: [],
@@ -182,7 +188,7 @@ export async function listSessions(
     } catch {
       continue; // deleted meanwhile, or damaged
     }
-    found.push({ id: name, title: data.title, createdAt: data.createdAt, updatedAt: data.updatedAt });
+    found.push({ id: name, title: data.title, ...(data.outside && { agent: data.outside.name }), createdAt: data.createdAt, updatedAt: data.updatedAt });
   }
   return found.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id.localeCompare(a.id));
 }

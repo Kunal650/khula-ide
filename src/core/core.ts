@@ -35,6 +35,8 @@ export interface CoreOptions {
   personalSkills?: string[];
 }
 
+const MAX_AGENTS = 20;
+
 type SessionMethod = Extract<Method, `session.${string}`>;
 type Handlers = {
   [K in Exclude<Method, SessionMethod>]: (params: Methods[K][0], client: Client) => Methods[K][1] | Promise<Methods[K][1]>;
@@ -80,6 +82,12 @@ export class Core {
       mcp: this.#mcp,
       checkFile: (path) => (this.#project?.trusted ? this.#language?.check(path) ?? null : null),
       readPage,
+      outsideAgent: (name) => {
+        const config = options.state.outsideAgents.find((agent) => agent.name === name);
+        if (!config) return null;
+        const { values, missing } = options.keys.forAgent(config);
+        return { command: config.command, args: config.args, env: config.env, secrets: values, missingSecrets: missing };
+      },
       personalSkills: this.#personalSkills,
       childEnv,
     });
@@ -192,7 +200,8 @@ export class Core {
 
   #settings(): Settings {
     const { state, keys } = this.#options;
-    return { model: state.model, savedModels: [...state.savedModels], keyedServers: keys.servers(), keysPersisted: keys.persisted, limits: state.limits, languageServers: [...state.languageServers] };
+    return { model: state.model, savedModels: [...state.savedModels], keyedServers: keys.servers(), keysPersisted: keys.persisted, limits: state.limits, languageServers: [...state.languageServers],
+      outsideAgents: state.outsideAgents.map((config) => ({ config, missingSecrets: keys.forAgent(config).missing })) };
   }
 
   readonly #handlers: Handlers = {
@@ -387,6 +396,27 @@ export class Core {
     "settings.setLanguageServers": async (servers) => {
       await this.#options.state.setLanguageServers(servers);
       this.#language?.configure(this.#options.state.languageServers);
+      return this.#settings();
+    },
+    "settings.saveAgent": async ({ config, secrets = {} }) => {
+      const { state, keys } = this.#options;
+      const isNew = !state.outsideAgents.some(({ name }) => name === config.name);
+      if (isNew && state.outsideAgents.some(({ name }) => name.toLowerCase() === config.name.toLowerCase())) throw new CoreError("bad-request", "Another agent has almost the same name.");
+      if (isNew && state.outsideAgents.length >= MAX_AGENTS) throw new CoreError("bad-request", `There can be at most ${MAX_AGENTS} agents.`);
+      // First, so that a crash in between cannot leave secrets behind for a changed program.
+      await keys.dropAgent(config.name, config);
+      await state.updateOutsideAgents((agents) => agents.some(({ name }) => name === config.name)
+        ? agents.map((agent) => (agent.name === config.name ? config : agent)) : [...agents, config]);
+      await keys.setAgent(config, secrets);
+      await this.#agent.outsideAgentChanged(config.name);
+      return this.#settings();
+    },
+    "settings.removeAgent": async ({ name }) => {
+      const { state, keys } = this.#options;
+      if (!state.outsideAgents.some((agent) => agent.name === name)) throw new CoreError("not-found", `There is no agent "${name}".`);
+      await state.updateOutsideAgents((agents) => agents.filter((agent) => agent.name !== name));
+      await keys.dropAgent(name);
+      await this.#agent.outsideAgentChanged(name);
       return this.#settings();
     },
     "settings.countOld": async ({ days }) => ({ count: await this.#agent.oldSessions(days, false) }),

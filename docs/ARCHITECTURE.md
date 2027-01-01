@@ -7,6 +7,7 @@ editor, terminal, agent panel       a separate Node process
         |                             |- lsp/        language servers: TypeScript, Python, and yours
         |                             |- web/        reading a web page
         |                             |- mcp/        connections to your MCP servers
+        |                             |- acp/        connections to other agents
         |  WebSocket on 127.0.0.1     |- agent/      loop, permissions, undo, sessions
         +-----------------------------+- providers/  Claude, OpenAI-compatible
            src/shared/protocol.ts             |
@@ -44,6 +45,12 @@ Skills (`agent/skills.ts`) are looked for at each turn. The model gets their nam
 
 Helpers (`agent/helpers.ts`) are short conversations with the same model, a few reading tools and no way to ask you something. The
 agent gets only their reports. Their steps and requests are in the activity log and count towards the spending limit.
+
+Another agent (`agent/outside.ts`, `acp/`) is a program that Khula starts and talks to over its standard input and output, by the
+[Agent Client Protocol](https://agentclientprotocol.com). Its session replaces Khula's own loop: a message goes to the program, and what it reports
+becomes the transcript. Its requests to read or write a file or to run a command go through the checks in `agent/actions.ts`. When it asks for
+permission to do something itself, you see what it says, and the files it names are saved first, so that undo works. It stops when it has been idle for some
+time, and with the session, trust or folder.
 
 A sign-in to an MCP server (`mcp/oauth.ts`) follows its specification: OAuth 2.1 with PKCE, through your browser and a
 listener on 127.0.0.1. The token is renewed when it runs out; Khula never opens a sign-in by itself.

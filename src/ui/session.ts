@@ -5,7 +5,7 @@ import { notify } from "./lib/notify.ts";
 import { load, save } from "./lib/storage.ts";
 import { announce, announceUrgent } from "./parts/announce.ts";
 import { attempt, toast, toastError } from "./parts/toast.ts";
-import { store, transcript } from "./state.ts";
+import { currentAgent, currentMode, store, transcript } from "./state.ts";
 
 const rememberKey = (): string => `session:${store.state.project?.root ?? ""}`;
 
@@ -44,16 +44,16 @@ export async function openSession(id: string): Promise<boolean> {
 }
 
 export function clearSession(): void {
-  store.set({ waitingElsewhere: {} });
+  store.set({ waitingElsewhere: {}, draftAgent: null });
   transcript.items = [];
   store.set({ session: null });
   transcript.changed.emit("reset");
 }
 
 /** Shows an empty chat. The session itself is made when the first message is sent. */
-export function newSession(): void {
-  const mode = store.state.session?.mode;
-  if (mode) store.set({ draftMode: mode });
+export function newSession(agent = currentAgent()): void {
+  const mode = currentMode();
+  store.set({ draftMode: agent !== null && mode === "plan" ? "ask" : mode, draftAgent: agent });
   show(null);
 }
 
@@ -93,7 +93,8 @@ export async function send(text: string, images: NewImage[] = [], files: NewFile
     let id = store.state.session?.id;
     if (!id) {
       const mode = store.state.draftMode;
-      const created = await rpc.call("session.create", {});
+      const agent = store.state.draftAgent;
+      const created = await rpc.call("session.create", agent === null ? {} : { agent });
       id = created.id;
       if (mode !== created.mode) {
         await rpc.call("session.setMode", { id, mode });
@@ -159,7 +160,7 @@ function put(item: TranscriptItem): void {
   speakFinished(!store.state.session?.running);
 }
 
-const REQUEST_NAMES = { edit: "a file change", command: "a command", plan: "a plan", mcp: "the use of an MCP tool", read: "a file that may hold passwords", web: "reading a web page", spending: "spending more than your limit" } as const;
+const REQUEST_NAMES = { edit: "a file change", command: "a command", plan: "a plan", mcp: "the use of an MCP tool", read: "a file that may hold passwords", web: "reading a web page", spending: "spending more than your limit", agent: "something that another agent wants to do" } as const;
 
 export function listenToSession(): void {
   rpc.on("session.item", ({ sessionId, item }) => {

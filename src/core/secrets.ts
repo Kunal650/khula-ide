@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import { serverOf } from "../shared/models.ts";
-import { CoreError, type McpServerConfig, type ModelConfig, type ProviderId } from "../shared/protocol.ts";
+import { CoreError, type McpServerConfig, type ModelConfig, type OutsideAgentConfig, type ProviderId } from "../shared/protocol.ts";
 import type { Secrets } from "./interfaces.ts";
 
 type McpSecretId = `mcp:${string}`;
+type AgentSecretId = `agent:${string}`;
 /** `server:` and the scheme, name and port of the server that the key is for. */
 type ServerSecretId = `server:${string}`;
 /** "openai-compatible" is from before version 0.3, when one key went to whichever server was set. */
-export type SecretId = ProviderId | McpSecretId | ServerSecretId;
+export type SecretId = ProviderId | McpSecretId | ServerSecretId | AgentSecretId;
 export type StoredKeys = Partial<Record<SecretId, string>>;
 /** Saves one secret outside the core ("" removes it). Resolves to whether it is kept. */
 export type PersistKey = (id: SecretId, value: string) => Promise<boolean>;
@@ -31,6 +32,11 @@ function mcpPrefix(config: McpServerConfig): McpSecretId {
   return `mcp:${config.name}:${hash}:`;
 }
 
+/** Tied to the exact command and its variables, for the same reason. */
+function agentPrefix({ name, command, args, env }: OutsideAgentConfig): AgentSecretId {
+  return `agent:${name}:${createHash("sha256").update(JSON.stringify([command, args, Object.entries(env).sort(([a], [b]) => (a < b ? -1 : 1))])).digest("hex").slice(0, 32)}:`;
+}
+
 const GRANT = ":oauth";
 
 /** The parts of a stored sign-in that must never be shown. */
@@ -43,7 +49,7 @@ function grantSecrets(value: string): string[] {
   }
 }
 
-/** Holds provider keys and the secrets of MCP servers in memory. A key that was entered wins over the environment. */
+/** Holds provider keys and the secrets of MCP servers and outside agents in memory. A key that was entered wins over the environment. */
 export class KeyRing implements Secrets {
   readonly #environment: StoredKeys = {};
   /** The one server that OPENAI_API_KEY is for. */
@@ -112,8 +118,28 @@ export class KeyRing implements Secrets {
 
   /** The secrets this exact server may have: its name and its target both match. */
   forMcp(config: McpServerConfig): { values: Record<string, string>; missing: string[] } {
-    const prefix = mcpPrefix(config);
-    const found = config.secretNames.map((name) => [name, this.#entered.get(`${prefix}${name}`)] as const);
+    return this.#named(mcpPrefix(config), config.secretNames);
+  }
+
+  /** The secrets this exact program may have. */
+  forAgent(config: OutsideAgentConfig): { values: Record<string, string>; missing: string[] } {
+    return this.#named(agentPrefix(config), config.secretNames);
+  }
+
+  async setAgent(config: OutsideAgentConfig, values: Record<string, string>): Promise<void> {
+    for (const [name, value] of Object.entries(values)) await this.set(`${agentPrefix(config)}${name}`, value);
+  }
+
+  /** Forgets every secret of the agent of this name, except those `keep` still uses. */
+  async dropAgent(agent: string, keep?: OutsideAgentConfig): Promise<void> {
+    const kept = new Set<string>(keep?.secretNames.map((name) => agentPrefix(keep) + name));
+    for (const id of [...this.#entered.keys()]) {
+      if (id.startsWith(`agent:${agent}:`) && !kept.has(id)) await this.set(id, "");
+    }
+  }
+
+  #named(prefix: McpSecretId | AgentSecretId, names: readonly string[]): { values: Record<string, string>; missing: string[] } {
+    const found = names.map((name) => [name, this.#entered.get(`${prefix}${name}`)] as const);
     return {
       values: Object.fromEntries(found.filter((entry): entry is [string, string] => entry[1] !== undefined)),
       missing: found.filter(([, value]) => value === undefined).map(([name]) => name),

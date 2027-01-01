@@ -3,9 +3,9 @@ import { safeStorage } from "electron";
 import type { SecretId, StoredKeys } from "../core/secrets.ts";
 import { writeAtomic } from "../core/workspace/atomic.ts";
 
-const isSecretId = (id: string): id is SecretId => id === "anthropic" || id === "openai-compatible" || id.startsWith("mcp:") || id.startsWith("server:");
+const isSecretId = (id: string): id is SecretId => id === "anthropic" || id === "openai-compatible" || id.startsWith("mcp:") || id.startsWith("server:") || id.startsWith("agent:");
 
-/** Provider keys and secrets of MCP servers in a file, encrypted with a key that the operating system keeps. */
+/** Provider keys and secrets of MCP servers and outside agents in a file, encrypted with a key that the operating system keeps. */
 export class KeyFile {
   readonly #path: string;
   #queue: Promise<unknown> = Promise.resolve();

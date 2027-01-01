@@ -138,6 +138,8 @@ export interface Harness {
   /** Stands in for the language servers. */
   checkFile: AgentDeps["checkFile"];
   readPage: AgentDeps["readPage"];
+  /** The outside agents in the settings. */
+  outside: Record<string, NonNullable<ReturnType<AgentDeps["outsideAgent"]>>>;
   provider: FakeProvider;
   service: ReturnType<typeof createAgentService>;
   events: { event: EventName; data: any }[];
@@ -182,6 +184,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     mcp: { tools: [], late: [], calls: [], answer: async () => ({ text: "server says hi", isError: false }) },
     checkFile: () => null,
     readPage: async (url: URL) => ({ url: url.href, status: 200, title: "", text: "", cut: false }),
+    outside: {},
     provider,
     events: [],
   } as unknown as Harness;
@@ -205,6 +208,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
     checkFile: (file) => (h.project.trusted ? h.checkFile(file) : null),
     personalSkills: [path.join(base, "home", "skills")],
     readPage: (url, options) => h.readPage(url, options),
+    outsideAgent: (name) => h.outside[name] ?? null,
     childEnv: () => ({ PATH: process.env.PATH, KHULA_TEST: "yes" }),
   };
   h.restart = () => {

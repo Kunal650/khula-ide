@@ -7,6 +7,7 @@ sends anything, by the same rules and trust as in the window.
 
   --folder <path>   the project folder (default: the current one)
   --mode <mode>     ask (default), plan, or auto-edit
+  --agent <name>    use another agent that was added in Khula's settings
   --continue        go on with the latest session of this folder
   -                 as the task: read it from the standard input
   --version, --help
@@ -24,6 +25,8 @@ export interface RunArgs {
   folder: string;
   mode: AgentMode;
   resume: boolean;
+  /** An outside agent. */
+  agent?: string;
 }
 
 export class UsageError extends Error {}
@@ -46,6 +49,7 @@ export function parseArgs(args: readonly string[]): RunArgs | "help" | "version"
     if (!options || !arg.startsWith("-") || arg === "-") words.push(arg);
     else if (arg === "--") options = false;
     else if (name === "--folder") result.folder = value();
+    else if (name === "--agent") result.agent = value();
     else if (name === "--mode") {
       const mode = value();
       if (mode !== "ask" && mode !== "plan" && mode !== "auto-edit") throw new UsageError("The mode is ask, plan or auto-edit.");
@@ -56,6 +60,8 @@ export function parseArgs(args: readonly string[]): RunArgs | "help" | "version"
   if (words.length === 0) throw new UsageError("Say what the agent should do, as in: khula run \"fix the failing test\"");
   // Several words without quotes are most likely one task, but could also be a mistyped option.
   if (words.length > 1) throw new UsageError("Put the task in quotes, as in: khula run \"fix the failing test\"");
+  if (result.agent && result.resume) throw new UsageError("A session goes on with the agent it began with. Leave out --agent or --continue.");
+  if (result.mode === "plan" && result.agent) throw new UsageError("Plan mode works only with Khula's own agent.");
   result.task = words[0]!;
   return result;
 }

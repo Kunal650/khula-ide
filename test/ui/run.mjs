@@ -1,6 +1,6 @@
 /**
  * Drives the built window (dist/ui) in Chrome against the mock core.
- *   npx vite build && node test/ui/run.mjs [part of a flow name]
+ *   npm run build && node test/ui/run.mjs [part of a flow name, or 1/3 for every third flow from the first]
  * Set KHULA_SHOTS to a folder to keep screenshots, CHROME to another browser,
  * KHULA_UI to a build in another folder.
  */
@@ -20,10 +20,12 @@ const browser = await chromium.launch({
 });
 const results = [];
 const only = process.argv[2];
+const share = only?.match(/^(\d+)\/(\d+)$/);
+let count = 0;
 
 /** Runs one flow in a fresh browser profile, and fails it on any page error or stray request. */
 async function flow(name, options, run) {
-  if (only && !name.includes(only)) return;
+  if (share ? count++ % Number(share[2]) !== Number(share[1]) - 1 : only && !name.includes(only)) return;
   const mock = await startMock(options.mock);
   const context = await browser.newContext({
     viewport: options.viewport ?? { width: 1360, height: 860 }, colorScheme: options.theme ?? "dark", reducedMotion: "reduce",
@@ -1055,7 +1057,7 @@ await flow("a wrong address or key is explained in Settings", { mock: { ...opene
   await dialog.getByRole("button", { name: "Save model" }).click();
   await dialog.getByText("Could not reach the model server.").waitFor();
   await shoot(page, "check-failed-dark");
-  await dialog.getByRole("button", { name: "Gemini" }).click();
+  await dialog.getByRole("button", { name: "Gemini", exact: true }).click();
   await dialog.getByLabel("New key").fill("other-secret");
   await dialog.getByRole("button", { name: "Save key" }).click();
   await dialog.getByText("Key saved.").waitFor();
@@ -1284,6 +1286,69 @@ await flow("sign in to an MCP server", { mock: opened }, async (page, mock) => {
   assert.equal(await link.count(), 0);
   await row.getByRole("button", { name: "Sign out of tracker" }).click();
   await row.getByRole("button", { name: "Sign in to tracker" }).waitFor();
+});
+
+await flow("another agent: add it, work with it, go back", { mock: opened }, async (page, mock) => {
+  await page.getByRole("treeitem", { name: "src" }).waitFor();
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  const add = dialog.getByRole("group", { name: "Add another agent" });
+  await add.getByRole("button", { name: "opencode" }).click();
+  assert.match(await dialog.getByLabel("Variables").inputValue(), /^OPENCODE_CONFIG_CONTENT=.*"edit":"ask"/);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await add.getByRole("button", { name: "Gemini CLI" }).click();
+  await dialog.getByLabel("Program").fill("./gemini");
+  await dialog.getByLabel("Value of GEMINI_API_KEY").fill("AIza-test");
+  await dialog.getByLabel("Variables").fill("A=b=c\n\nEMPTY");
+  await dialog.getByRole("button", { name: "Save agent" }).click();
+  await dialog.getByText("Give the name of a program").first().waitFor();
+  await dialog.getByLabel("Program").fill("npx");
+  await dialog.getByRole("heading", { name: "Other agents" }).scrollIntoViewIfNeeded();
+  await shoot(page, "other-agents-dark");
+  await dialog.getByRole("button", { name: "Save agent" }).click();
+  await dialog.getByRole("button", { name: "Edit Gemini CLI" }).waitFor();
+  assert.deepEqual(mock.lastCall("settings.saveAgent"), {
+    config: { name: "Gemini CLI", command: "npx", args: ["-y", "@google/gemini-cli", "--acp"], env: { A: "b=c", EMPTY: "" }, secretNames: ["GEMINI_API_KEY"] },
+    secrets: { GEMINI_API_KEY: "AIza-test" },
+  });
+  // A stored value is not shown, and is not for another program.
+  await dialog.getByRole("button", { name: "Edit Gemini CLI" }).click();
+  assert.equal(await dialog.getByLabel("Value of GEMINI_API_KEY").inputValue(), "");
+  await dialog.getByLabel("Program").fill("other");
+  await dialog.getByText("You changed what this agent is").waitFor();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await page.keyboard.press("Escape");
+
+  await page.locator(".model-button").click();
+  await page.getByRole("menuitemradio", { name: /Gemini CLI/ }).click();
+  await page.getByText("Work with Gemini CLI").waitFor();
+  assert.equal(await page.getByRole("radio", { name: "Plan" }).count(), 0);
+  await send(page, "fix it");
+  const signIn = page.getByRole("region", { name: "Sign in to Gemini CLI?" });
+  await signIn.getByRole("button", { name: "Google account" }).click();
+  assert.deepEqual(mock.lastCall("session.create"), { agent: "Gemini CLI" });
+  const edit = page.getByRole("region", { name: "Let Gemini CLI change these files?" });
+  await edit.getByText("not a file of this project").waitFor();
+  await edit.getByText("item.price * item.quantity").waitFor();
+  await shoot(page, "other-agent-card-dark");
+  await edit.getByRole("button", { name: "Always <b>allow</b> (not asked again)" }).click();
+  const run = page.getByRole("region", { name: "Let Gemini CLI run this command?" });
+  await run.getByText("normally invisible").waitFor();
+  await run.getByText("Look around").waitFor();
+  await run.getByRole("button", { name: "Deny\u2026" }).click();
+  await run.getByRole("textbox").fill("do not");
+  await run.getByRole("button", { name: "Deny", exact: true }).click();
+  await page.getByText("The answer was do not.", { exact: true }).waitFor();
+  assert.deepEqual(mock.calls.filter(({ method }) => method === "session.reply").map(({ params }) => params.reply), [
+    { decision: "allow", option: "google" }, { decision: "allow", option: "always" }, { decision: "deny", feedback: "do not" },
+  ]);
+  // Khula's own agent again, in a session of its own.
+  await page.locator(".model-button").click();
+  await page.getByRole("menuitemradio", { name: /claude-opus/ }).click();
+  await page.getByText("What are we building?").waitFor();
+  await page.getByRole("radio", { name: "Plan" }).waitFor();
+  await page.getByRole("button", { name: "Sessions" }).click();
+  await page.locator(".session-row", { hasText: "Gemini CLI" }).waitFor();
 });
 
 await flow("agent: MCP tool cards", { mock: opened }, async (page, mock) => {

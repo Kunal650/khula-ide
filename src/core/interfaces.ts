@@ -56,6 +56,8 @@ export interface AgentDeps {
   personalSkills: readonly string[];
   /** Asks only the server of this address, and refuses those of this computer's own network. */
   readPage(url: URL, options: PageOptions): Promise<WebPage>;
+  /** How to start the outside agent of this name, or null when the person has none like it. */
+  outsideAgent(name: string): { command: string; args: string[]; env: Record<string, string>; secrets: Record<string, string>; missingSecrets: string[] } | null;
   /** Environment for child processes: provider keys and the core token removed. */
   childEnv(): NodeJS.ProcessEnv;
 }
@@ -95,6 +97,8 @@ export type AgentService = {
 } & {
   /** Stops running turns; called when the project changes and on exit. */
   shutdown(): Promise<void>;
+  /** Ends the outside agent of this name wherever it runs: the person changed or removed it. */
+  outsideAgentChanged(name: string): Promise<void>;
   /** Counts the sessions of all projects that were not used for so many days, and deletes them if asked to. */
   oldSessions(days: number, remove: boolean): Promise<number>;
 };
