@@ -39,11 +39,34 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
 - **Leaked keys.** Keys and MCP secrets are not sent to the window, written to logs or sessions, or
   passed to commands and terminals. Each MCP server gets only its own.
 
+## The sandbox
+
+You turn it on for a project in Settings. Commands of Khula's agent then start with less power than you have. You are still asked about each
+one, and the card says where it runs.
+
+| In the sandbox, a command | Linux | macOS | Windows |
+|---|---|---|---|
+| can change files outside the project | no | no | no, except in other projects whose sandbox is on and a few places that Windows gives to any program |
+| can change `.git` and `.khula` in the project | no | no | no |
+| can use the network | only if you allow it | only if you allow it | **yes** |
+| can talk to servers on this computer | only its own | **yes** | **yes** |
+| can read `.ssh`, `.aws`, browser data and the like | no | no | **yes** |
+| can read your other files | **yes** | **yes** | **yes** |
+| ends with everything it started | yes | what leaves its group goes on, in the sandbox | yes |
+| means | [bubblewrap](https://github.com/containers/bubblewrap), which you install | `sandbox-exec`, part of macOS | a low integrity level, set by Khula's helper |
+
+- If the sandbox cannot start, the command does not run. The agent can ask to run one outside; an allow rule never does that.
+- On Windows, Khula puts a label on the project's folder, and takes it away when you turn the sandbox off. It says that programs with low
+  rights may write there, if they run as you.
+- It limits a command while it runs. What the command leaves in the project, such as a changed script, can still do harm when you run it later.
+- It does not cover other agents, MCP servers, commands after edits, language servers and your own terminal.
+- `test/sandbox/breakout.test.ts` tries to get out on all three systems, on every change. That it fails is no proof that there is no way.
+
 ## What it does not protect against
 
-- **An approved command can do anything you can.** There is no sandbox. It can read
-  or change files outside the project, and undo does not reverse it.
-- **On Windows, a program can outlive the command that started it.** A command
+- **Without the sandbox, an approved command can do anything you can.** The sandbox is off until you turn it on. Undo does not
+  reverse what a command did, in the sandbox or not.
+- **On Windows, a program can outlive the command that started it, without the sandbox.** A command
   that is stopped or timed out ends with everything it started. After a command
   that ended by itself, Windows cannot find what it left running in the background.
 - **A process that keeps running does so until it is stopped.** Starting one asks like any command, and a rule that

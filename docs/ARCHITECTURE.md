@@ -6,6 +6,7 @@ editor, terminal, agent panel       a separate Node process
         |                             |- workspace/  files, search, Git, terminals
         |                             |- lsp/        language servers: TypeScript, Python, and yours
         |                             |- web/        reading a web page
+        |                             |- sandbox/    how the agent's commands start when the sandbox is on
         |                             |- mcp/        connections to your MCP servers
         |                             |- acp/        connections to other agents
         |  WebSocket on 127.0.0.1     |- agent/      loop, permissions, undo, sessions
@@ -37,6 +38,10 @@ model summarises it and continues from the summary; the full transcript stays.
 
 What the agent starts with `start_process` belongs to the session (`agent/processes.ts`) and goes through the same
 checks as a command. Deleting the session, withdrawing trust, opening another folder and closing Khula end it.
+
+With the sandbox on, `sandbox/index.ts` turns the command into the start of another program: bubblewrap on Linux, `sandbox-exec` on macOS, and on
+Windows a small helper of Khula's own (`sandbox/windows.cs`, built with the C# compiler that is part of Windows). When that is missing, the
+command does not run. `outside_sandbox` in a tool call asks you to run that one command without it; no rule allows that.
 
 The desktop shell finds updates (`desktop/release.ts`): it reads the list of releases from GitHub, takes only version
 numbers and sizes from it, builds the addresses itself, and compares the file with `SHA256SUMS.txt`.
