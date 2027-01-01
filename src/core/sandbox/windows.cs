@@ -3,8 +3,10 @@
 // The command runs at the "low" integrity level. Windows refuses such a process
 // every write to what belongs to the person, whose files have the "medium" level,
 // and keeps it from controlling the person's other programs. The project folder and
-// a folder for temporary files get a label that leaves out this refusal. They stay
-// "medium", so programs in them start as always when the person runs them.
+// a folder for temporary files get the label "low" too, so the command can write there.
+// This has a side effect: Windows starts every program that lies in such a folder at the
+// low level, also when the person starts it. (A label "medium" without the refusal would
+// avoid that, but Windows then refuses to write all the same. We tried.)
 //
 // What this does NOT do: it does not limit reading, and it does not limit the
 // network. Both need an administrator, whom Khula never asks for. And a command in
@@ -58,8 +60,8 @@ static class Program {
 
   // ------------------------------------------------------- labels on folders
 
-  // ML: integrity label, OICI: also for what is in the folder, NW: no writing from below, ME: medium.
-  const string Open = "S:(ML;OICI;;;;ME)";
+  // ML: integrity label, OICI: also for what is in the folder, NW: no writing from below, ME: medium, LW: low.
+  const string Open = "S:(ML;OICI;NW;;;LW)";
   const string Closed = "S:(ML;OICI;NW;;;ME)";
   const string ClosedFile = "S:(ML;;NW;;;ME)";
   const uint LabelInformation = 0x10;
@@ -194,6 +196,21 @@ static class Program {
     label.Sid = memory;
     label.Attributes = 0x20; // SE_GROUP_INTEGRITY
     Check(SetTokenInformation(token, 25 /* TokenIntegrityLevel */, ref label, (uint)(Marshal.SizeOf(typeof(SID_AND_ATTRIBUTES)) + bytes.Length)), "SetTokenInformation");
+
+    // What the command makes belongs to the person. An administrator's token would name the administrators,
+    // and the command, which is none any more, could not open its own pipes.
+    SecurityIdentifier me = Me();
+    bytes = new byte[me.BinaryLength];
+    me.GetBinaryForm(bytes, 0);
+    memory = Marshal.AllocHGlobal(bytes.Length);
+    Marshal.Copy(bytes, 0, memory, bytes.Length);
+    Check(SetTokenInformation(token, 4 /* TokenOwner */, ref memory, (uint)IntPtr.Size), "SetTokenInformation (owner)");
+    IntPtr descriptor, dacl;
+    uint size;
+    bool present, defaulted;
+    Check(ConvertStringSecurityDescriptorToSecurityDescriptor("D:(A;;GA;;;" + me.Value + ")(A;;GA;;;SY)", 1, out descriptor, out size), "ConvertStringSecurityDescriptorToSecurityDescriptor");
+    Check(GetSecurityDescriptorDacl(descriptor, out present, out dacl, out defaulted), "GetSecurityDescriptorDacl");
+    Check(SetTokenInformation(token, 6 /* TokenDefaultDacl */, ref dacl, size), "SetTokenInformation (access)");
     return token;
   }
 
@@ -257,6 +274,8 @@ static class Program {
   [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref uint info, uint size);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
   [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int kind, ref SID_AND_ATTRIBUTES info, uint size);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int kind, ref IntPtr info, uint size);
+  [DllImport("advapi32.dll", SetLastError = true)] static extern bool GetSecurityDescriptorDacl(IntPtr descriptor, out bool present, out IntPtr dacl, out bool defaulted);
   [DllImport("advapi32.dll", SetLastError = true)]
   static extern bool CreateRestrictedToken(IntPtr token, uint flags, uint disabledCount, IntPtr disabled, uint removedCount, IntPtr removed,
     uint restrictedCount, IntPtr restricted, out IntPtr result);

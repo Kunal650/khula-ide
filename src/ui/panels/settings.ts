@@ -239,7 +239,7 @@ function sandboxForm(project: ProjectInfo): HTMLElement {
   void rpc.call("project.sandbox", {}).then((can) => {
     networkRow.hidden = !can.closesNetwork;
     about.textContent = `Commands of Khula\u2019s agent can then change only this folder and temporary files, and nothing in .git. ${
-      can.closesNetwork ? "They have no network unless you allow it, and the usual places of keys and passwords are hidden from them." : "On Windows they can still read your files and use the network: closing those would need an administrator. Windows notes an access right for the sandbox on the files of this folder, and Khula takes it back when you turn this off."
+      can.closesNetwork ? "They have no network unless you allow it, and the usual places of keys and passwords are hidden from them." : "On Windows they can still read your files and use the network: closing those would need an administrator. Programs that lie in this folder start with low rights while this is on, also when you start them yourself. Khula undoes that when you turn this off."
     } You are asked about each command as before.${can.problem ? ` It cannot be used now: ${can.problem}` : ""}`;
     on.disabled = can.problem !== null && !on.checked;
   }, (error: unknown) => { about.textContent = `What this computer can do is not known: ${error instanceof Error ? error.message : String(error)}`; });

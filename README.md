@@ -21,6 +21,7 @@ last request, or all of them.
 - **First start**: connect a model step by step, and try the agent on a small sample project
 - **Git**: stage, commit, discard, switch and create branches, push and pull, the history of a branch or a file, and merging with a choice for each conflict
 - **Agent**: streams its answer, reads, searches, edits files, runs commands, and can be stopped at any time. A message you send while it works is read before its next step. It sees the type errors its edits cause and can correct them
+- **Sandbox**: for each project you can have the agent's commands run where they can change only the project. On macOS and Linux they also have no network, unless you allow it, and cannot read the usual places of keys. [What it does on each system](SECURITY.md#the-sandbox)
 - **Servers and watchers**: the agent can start one, read its output and stop it. You see what runs and can stop it too
 - **Attachments**: paste, drop or attach text files and, for models that accept them, screenshots
 - **Web pages**: the agent can read a page, such as documentation. You see the address first and allow it once or for that site
@@ -138,7 +139,7 @@ everything that needs a yes is refused. The agent's words go to standard output 
 
 ## Not there yet
 
-- A sandbox for commands
+- A sandbox for other agents and for commands after edits
 - Extensions
 - Signed installers
 

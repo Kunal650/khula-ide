@@ -18,7 +18,11 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      - name: Install the sandbox for commands
+        run: sudo apt-get install -y bubblewrap && sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm run check
+        env:
+          KHULA_NEEDS_SANDBOX: 1
       - run: npm audit --omit=dev --audit-level=high
   # Reports problems on systems the maintainers do not use every day.
   systems:
@@ -38,7 +42,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-        timeout-minutes: 4
+        timeout-minutes: 5
+        env:
+          KHULA_NEEDS_SANDBOX: 1
       # Playwright cannot attach to Electron from source on Windows. "Installers" tests the packaged app there.
       - run: npm run build && node test/e2e/run.mjs ${{ runner.os == 'Windows' && 'browser terminal' || '' }}
         if: always()

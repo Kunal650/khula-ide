@@ -69,6 +69,10 @@ describe.skipIf(problem !== null)("the sandbox of this system", () => {
     expect(result.output).toContain("err");
   });
 
+  test("pipes between commands work", async () => {
+    expect((await run(WINDOWS ? "echo one two| findstr two" : "echo one two | grep two")).output).toContain("one two");
+  });
+
   test("git and a local server work", async () => {
     const result = await node(`
       console.log(cp.execFileSync("git", ["--version"], { encoding: "utf8" }));
@@ -233,11 +237,13 @@ describe.skipIf(problem !== null)("the sandbox of this system", () => {
     await run("echo x > made.txt && copy /y %SystemRoot%\\System32\\whoami.exe made.exe >nul");
     const rights = (...names: string[]) => execFileSync("icacls", [path.join(root, ...names)], { encoding: "utf8" });
     console.log(rights(), rights("src", "old.txt"), rights("made.txt"), rights(".git"));
-    // A program from the project runs for the person as it always did.
-    expect(execFileSync(path.join(root, "made.exe"), ["/groups"], { encoding: "utf8" })).not.toMatch(/S-1-16-4096/);
+    // While the sandbox is on, a program that lies in the project starts with low rights for the person too.
+    const level = () => execFileSync(path.join(root, "made.exe"), ["/groups"], { encoding: "utf8" });
+    expect(level()).toMatch(/S-1-16-4096/);
     writeFileSync(path.join(root, "made.txt"), "by the person");
     rmSync(path.join(root, "made.txt"));
     await setWindowsAccess(root, dataDir, false);
     expect(rights() + rights("src", "old.txt") + rights(".git")).not.toMatch(/Mandatory|DENY/);
+    expect(level()).not.toMatch(/S-1-16-4096/);
   });
 });
