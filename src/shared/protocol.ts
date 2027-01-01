@@ -218,7 +218,9 @@ export type PermissionRequest = { id: string; sessionId: string } & (
       /** The command, when the agent names one. */
       command?: string;
       changes: { path: string; isNewFile: boolean; hunks: DiffHunk[]; outside: boolean }[];
-      /** What the agent gives its tool, as JSON. */
+      /** The command is only the title that the agent gave its step. */
+      fromTitle?: boolean;
+      /** What else the agent says about it: text, and what it gives its tool as JSON. */
       input: string;
       /** The ways to say yes. The reply names one. */
       options: AgentOption[];

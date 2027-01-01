@@ -153,7 +153,7 @@ export class AcpConnection {
 
   #problem({ message, data }: { message: string; data?: unknown }): string {
     const details = typeof data === "string" ? data : (data as { details?: unknown; message?: unknown } | null)?.details ?? (data as { message?: unknown } | null)?.message;
-    const text = typeof details === "string" && details.trim() && !message.includes(details) ? `${message}: ${details}` : message;
+    const text = typeof details === "string" && details.trim() && !message.includes(details) ? `${inner(message)}: ${inner(details)}` : inner(message);
     return this.#options.redact(text).slice(0, 2_000);
   }
 
@@ -173,4 +173,15 @@ export class AcpConnection {
   }
 }
 
+/** Some agents pass on the answer of their model's server as it came: JSON, now and then with more JSON in it. */
+export function inner(text: string, depth = 0): string {
+  if (depth > 5 || !/^\s*\{/.test(text)) return text;
+  try {
+    const value = JSON.parse(text) as { error?: unknown; message?: unknown };
+    const found = (value.error as { message?: unknown } | null | undefined)?.message ?? value.message ?? value.error;
+    return typeof found === "string" && found.trim() ? inner(found, depth + 1) : text;
+  } catch {
+    return text;
+  }
+}
 export const unknownMethod = (method: string): AcpError => new AcpError(UNKNOWN_METHOD, `Khula does not offer ${method.slice(0, 100)}.`);

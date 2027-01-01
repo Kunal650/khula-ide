@@ -72,7 +72,7 @@ export function questionFor(request: PermissionRequest): Question {
       };
     }
     case "agent": {
-      const { agent, about, title, command, changes, input, options } = request;
+      const { agent, about, title, command, fromTitle, changes, input, options } = request;
       const lines = about === "sign-in"
         ? [`Sign in to ${shown(agent)}?`, ...indent(exact(title)), "The agent does this by itself. It may open a page in your browser."]
         : [
@@ -82,7 +82,8 @@ export function questionFor(request: PermissionRequest): Question {
             `  ${change.isNewFile ? "New file" : "Change"}: ${exact(change.path)}${change.outside ? " (not a file of this project)" : ""}`,
             ...change.hunks.flatMap((hunk) => hunk.lines.map((line) => `  ${line.slice(0, 1)} ${exact(line.slice(1))}`)),
           ]),
-          ...(input && changes.length === 0 ? ["Its input:", ...indent(exact(input))] : []),
+          ...(input && changes.length === 0 ? ["More that it says:", ...indent(exact(input))] : []),
+          ...(fromTitle ? ["The agent gives this only as a title. A long command can be just described here, and then your deny rules cannot see it."] : []),
           "Khula shows what the agent says. It cannot check what the agent then does.",
         ];
       return {

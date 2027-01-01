@@ -658,7 +658,10 @@ export class OutsideAgent {
     if (!call) return refuse();
     const { info } = call;
     const title = stepTitle(info, this.#session.root, 1_000) || "Something it does not name";
-    const command = commandOf(info);
+    const named = commandOf(info);
+    // Gemini CLI gives a command only as the title of its step.
+    const fromTitle = named === null && info.kind === "execute" && Boolean(info.title?.trim());
+    const command = fromTitle ? info.title!.trim().slice(0, MAX_CARD) : named;
     const rule = command === null ? undefined : deniedBy(command, host.project().rules);
     if (rule !== undefined) {
       await host.decided("deny", `deny rule "${rule}"`, `Run ${command}`);
@@ -671,7 +674,9 @@ export class OutsideAgent {
       const target = await resolveForWrite(host.workspace(), file).catch(() => null);
       return { target, oldText: oldText ?? null, newText, file: target?.relative ?? file };
     }));
-    const input = json(info.rawInput ?? info.locations ?? "", MAX_CARD);
+    const texts = (info.content ?? []).flatMap((part) => (part.type === "content" ? [blockText(part.content)] : []));
+    const details = info.rawInput ?? (info.locations?.length ? info.locations : undefined);
+    const input = [...texts, ...(details === undefined ? [] : [json(details, MAX_CARD)])].filter((text) => text.trim()).join("\n\n").slice(0, MAX_CARD);
     const once = select(["allow_once"]);
     const harmless = command === null && info.kind === "edit" && changes.length > 0
       && changes.every(({ target }) => target && !isSecretFile(target.absolute) && !isSecretFile(path.join(this.#session.root, target.relative)));
@@ -682,12 +687,13 @@ export class OutsideAgent {
       const allowing = options.filter(({ kind }) => kind.startsWith("allow"));
       if (allowing.length === 0) return refuse();
       const question: Omit<Extract<PermissionRequest, { kind: "agent" }>, "id" | "sessionId"> = {
-        kind: "agent", agent: this.#name, about: "action", title, ...(command !== null && { command }),
+        kind: "agent", agent: this.#name, about: "action", title, ...(command !== null && { command, ...(fromTitle && { fromTitle }) }),
         changes: changes.map(({ target, oldText, newText, file }) => ({
           path: file, isNewFile: oldText === null, outside: target === null, hunks: diffHunks(unix(oldText ?? ""), unix(newText)),
         })),
         input,
-        options: allowing.map(({ optionId, name, kind }) => ({ id: optionId, label: oneLine(name, 120) || "Allow", always: kind === "allow_always" })),
+        // What counts only once comes first, whatever order the agent likes.
+        options: [...allowing].sort((a, b) => Number(a.kind === "allow_always") - Number(b.kind === "allow_always")).map(({ optionId, name, kind }) => ({ id: optionId, label: oneLine(name, 120) || "Allow", always: kind === "allow_always" })),
       };
       const reply = await host.ask(question);
       if (turn.signal.aborted) return { outcome: "cancelled" };

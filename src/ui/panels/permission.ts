@@ -142,7 +142,7 @@ function readCard(request: Of<"read">): HTMLElement {
 
 /** All that the agent says about it. Khula only adds what it knows: the folder, and where a change would go. */
 function agentCard(request: Of<"agent">): HTMLElement {
-  const { agent, about, title, command, changes, input, options } = request;
+  const { agent, about, title, command, fromTitle, changes, input, options } = request;
   const signIn = about === "sign-in";
   const changed = changes.map(({ path, isNewFile, outside, hunks }) => h("div", null,
     h("p", { class: "card-path" }, h("code", null, label(path)), h("span", null, isNewFile ? "new file" : ""), outside ? h("strong", null, "not a file of this project") : null),
@@ -157,7 +157,8 @@ function agentCard(request: Of<"agent">): HTMLElement {
       command === title ? null : h("p", { class: "card-reason card-said" }, h("span", null, "The agent says: "), label(title)),
       command === undefined ? null : h("pre", { class: "exact command", "aria-label": "Command", tabindex: "0" }, exact(command)),
       changed,
-      input && !changes.length ? h("details", { open: command === undefined }, h("summary", null, "What it gives its tool"), h("pre", { class: "exact command", "aria-label": "Input", tabindex: "0" }, exact(input))) : null,
+      input && !changes.length ? h("details", { open: command === undefined }, h("summary", null, "More that the agent says"), h("pre", { class: "exact command", "aria-label": "More that the agent says", tabindex: "0" }, exact(input))) : null,
+      fromTitle ? h("p", { class: "card-reason" }, `${agent} gives this only as a title. A long command can be just described here, and then your deny rules cannot see it.`) : null,
       h("p", { class: "card-reason" }, `${agent} then does it by itself. Khula cannot check that it does just this.`),
       warnings([title, command ?? "", input, ...changes.flatMap(({ path, hunks }) => [path, ...hunks.flatMap((hunk) => hunk.lines.filter((line) => line.startsWith("+")).map((line) => line.slice(1)))])].join("\n")),
       options.some(({ always }) => always) ? h("p", { class: "card-reason" }, "With an answer marked \u201cnot asked again\u201d, the agent decides for itself what is alike.") : null,

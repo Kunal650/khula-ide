@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { PermissionRequest, SessionState } from "../../src/shared/protocol.ts";
+import { inner } from "../../src/core/acp/connection.ts";
 import { stepTitle } from "../../src/core/agent/outside.ts";
 import { type Harness, harness, until } from "./helpers.ts";
 
@@ -434,6 +435,24 @@ describe("what it asks permission for", () => {
     expect(state.pending).toEqual([]);
     expect(said(state)).not.toContain('"optionId":"yes"');
   });
+});
+
+it("shows a command that is only a title as a command, and deny rules see it", async () => {
+  const h = await outside();
+  const request = await h.playUntilAsked(permission({ title: "node --test", kind: "execute", locations: [], content: [{ type: "content", content: { type: "text", text: "To check it" } }] },
+    [OPTIONS[1]!, OPTIONS[0]!, OPTIONS[2]!]));
+  expect(request).toMatchObject({ command: "node --test", fromTitle: true, input: "To check it", options: [{ id: "yes", always: false }, { id: "yes-always", always: true }] });
+  await h.service["session.reply"]({ id: h.id, requestId: request.id, reply: { decision: "allow", option: "yes" } });
+  await h.idle();
+  const denying = await outside();
+  denying.project.rules = { allow: [], deny: ["rm *"] };
+  expect(notices(await denying.play(permission({ title: "rm -rf x", kind: "execute" })))).toContain("refused a command");
+});
+
+it("says what is wrong, not the JSON around it", () => {
+  const google = JSON.stringify({ error: { message: JSON.stringify({ error: { code: 400, message: "API key not valid." } }), code: 400 } });
+  expect(inner(google)).toBe("API key not valid.");
+  for (const text of ["plain", "{not json}", "{}", "[1]"]) expect(inner(text)).toBe(text);
 });
 
 it("a step that is titled with only a path says what happens to which file", () => {
