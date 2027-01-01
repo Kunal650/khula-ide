@@ -62,6 +62,8 @@ one, and the card says where it runs.
 - It limits a command while it runs. What the command leaves in the project, such as a changed script, can still do harm when you run it later.
 - It does not cover other agents, MCP servers, commands after edits, language servers and your own terminal.
 - `test/sandbox/breakout.test.ts` tries to get out on all three systems, on every change. That it fails is no proof that there is no way.
+  One gap we know: on GitHub's Windows machines, asking Explorer to start a program does nothing even without the sandbox, so the test cannot
+  show that the sandbox stops it on a normal PC.
 
 ## What it does not protect against
 

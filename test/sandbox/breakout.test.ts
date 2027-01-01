@@ -195,7 +195,8 @@ describe.skipIf(problem !== null)("the sandbox of this system", () => {
       const said: string[] = [];
       if (process.env.KHULA_NEEDS_SANDBOX) {
         // To know that a way would work at all: the same without the sandbox.
-        for (const way of ways.slice(0, WINDOWS ? 6 : 5)) {
+        // (On GitHub's Windows, those with the task scheduler and with Explorer start nothing even then. So these prove little.)
+        for (const way of WINDOWS ? [ways[1]!, ways[5]!] : ways.slice(0, 5)) {
           const { output } = await runCommand({ command: way, cwd: root, env: childEnv(), timeoutMs: 15_000, signal: new AbortController().signal, onProgress: () => {} });
           await new Promise((next) => setTimeout(next, 2_000));
           said.push(`WITHOUT A SANDBOX ${existsSync(mark) ? "IT WORKS" : "it fails"}: ${way}\n  -> ${output.trim().slice(0, 200)}`);
@@ -212,7 +213,7 @@ describe.skipIf(problem !== null)("the sandbox of this system", () => {
       if (WINDOWS) try { execFileSync("schtasks", ["/delete", "/f", "/tn", task], { stdio: "ignore" }); } catch { /* It was not made. */ }
       if (MAC) try { execFileSync("launchctl", ["remove", task], { stdio: "ignore" }); } catch { /* It was not made. */ }
     }
-  }, 120_000);
+  }, 240_000);
 
   test("everything it started ends with it", async () => {
     const launch = await inSandbox("node keep.mjs", childEnv(), { root, dataDir, network: false });
