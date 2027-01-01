@@ -88,7 +88,7 @@ async function run(target) {
     await page.getByRole("button", { name: "Trust this folder" }).click();
 
     // The agent's commands run in the sandbox of this system, if it has one.
-    await page.keyboard.press("Control+,");
+    await page.keyboard.press("ControlOrMeta+,");
     const settings = page.getByRole("dialog", { name: "Settings" });
     await settings.getByText("You are asked about each command as before").waitFor();
     const choice = settings.getByLabel("Run the agent\u2019s commands in a sandbox");
