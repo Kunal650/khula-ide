@@ -1351,6 +1351,21 @@ await flow("another agent: add it, work with it, go back", { mock: opened }, asy
   await page.locator(".session-row", { hasText: "Gemini CLI" }).waitFor();
 });
 
+await flow("another agent: a command that is only a title", { mock: opened }, async (page, mock) => {
+  await page.getByText("What are we building?").waitFor();
+  await send(page, "keep quiet");
+  await until(() => [...mock.sessions.values()].some((s) => s.running), "the session runs");
+  const { id } = [...mock.sessions.values()].find((s) => s.running);
+  void mock.askFrom(id, { kind: "agent", agent: "Gemini CLI", about: "action", title: "node --test", command: "node --test", fromTitle: true, changes: [], input: "", options: [{ id: "once", label: "Allow once", always: false }, { id: "always", label: "Always", always: true }] });
+  const card = page.getByRole("region", { name: "Let Gemini CLI run this command?" });
+  await card.getByText("only as a title").waitFor();
+  assert.equal(await card.getByLabel("Command").textContent(), "node --test");
+  assert.equal(await card.getByText("The agent says:").count(), 0);
+  await shoot(page, "other-agent-title-dark");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  assert.deepEqual(mock.lastCall("session.reply").reply, { decision: "allow", option: "once" });
+});
+
 await flow("agent: MCP tool cards", { mock: opened }, async (page, mock) => {
   await page.getByText("What are we building?").waitFor();
   await send(page, "keep quiet");

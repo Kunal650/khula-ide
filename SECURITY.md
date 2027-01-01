@@ -25,7 +25,8 @@ vulnerability** on GitHub, not in a public issue. Include the steps to reproduce
   input and waits for approval, unless you always allow that tool. Secrets are tied to
   the exact command or address you entered them for.
 - **Other agents.** Only you can add one; a project cannot. It starts only in a folder you trust. What it asks for waits for you, and a
-  deny rule refuses a command that it names. Your allow rules do not count for it, and auto-edit says yes only to edits whose changes it shows,
+  deny rule refuses a command that it names. Some agents, such as Gemini CLI, name a command only in a title and only describe a
+  long one; the card then says so, because your deny rules cannot see what is not there. Your allow rules do not count for it, and auto-edit says yes only to edits whose changes it shows,
   to ordinary files of the project. Files it reads or writes through Khula pass the same checks as those of
   Khula's agent. It gets the secrets you entered for that exact program, and not your model keys, MCP servers or skills.
 - **Signing in to an MCP server.** You see which site the server sends you to before it opens. Khula listens on 127.0.0.1 only

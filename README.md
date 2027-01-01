@@ -103,7 +103,7 @@ Yours are in `~/.agents/skills` or `~/.claude/skills`. A project you trust can b
 
 Add one under **Other agents** in Settings, then pick it in the menu with the models, next to where you write. Each
 session belongs to one agent. The buttons for Gemini CLI, Claude Code, Codex and opencode fill in the form; they
-need Node.js, and `npx` downloads the agent from npm at its first start. The agent brings its own model, account and bill.
+need Node.js, and `npx` downloads the agent from npm at its first start, which can take some minutes. The agent brings its own model, account and bill.
 
 Another agent is a program that runs with your rights. Khula's rules, diffs and undo cover what it asks Khula for, and some agents ask
 only if they are told to. [Security](SECURITY.md) says what that means.

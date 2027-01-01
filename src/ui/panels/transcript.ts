@@ -50,8 +50,10 @@ function toolElement(item: ToolItem, previous?: HTMLElement): HTMLElement {
   const draw = (): void => {
     if (detail.firstChild) return;
     const input = typeof item.input === "string" ? item.input : JSON.stringify(item.input, null, 2) ?? "";
+    // Other agents often give their input only in the title.
+    const given = input && input !== "{}" && input !== "[]";
     fill(detail,
-      h("h4", null, `Input to ${item.name}`), h("pre", { tabindex: "0" }, label(input)),
+      given ? h("h4", null, `Input to ${item.name}`) : null, given ? h("pre", { tabindex: "0" }, label(input)) : null,
       h("h4", null, "Output"), h("pre", { tabindex: "0" }, item.output ? label(item.output) : item.status === "running" ? "Waiting for output\u2026" : "No output."));
   };
   // What helpers are doing is of interest while they do it, and not much after that.

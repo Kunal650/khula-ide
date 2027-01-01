@@ -87,7 +87,8 @@ interface Turn {
 }
 
 /** npx may have to download the agent first. */
-const START_MS = 5 * 60_000;
+// npx downloads at the first start. For Gemini CLI that took over 5 minutes on a Windows laptop, and 4 seconds from then on.
+const START_MS = 20 * 60_000;
 const SLOW_START_MS = 6_000;
 const SIGN_IN_MS = 10 * 60_000;
 /** Time to end a turn in good order after the person pressed Stop. */
@@ -287,7 +288,7 @@ export class OutsideAgent {
     this.#connection = connection;
     this.#key = key;
     await this.#session.record("tool", `Started ${this.#name}: ${[launch.command, ...launch.args].join(" ")}`, { agent: this.#name, command: launch.command, args: launch.args, env: launch.env, secrets: Object.keys(launch.secrets) });
-    const slow = setTimeout(() => this.#session.notice("info", `Starting ${this.#name}. If it has to be downloaded first, that can take a few minutes.`), SLOW_START_MS);
+    const slow = setTimeout(() => this.#session.notice("info", `Starting ${this.#name}. The first start can take some minutes, since it may have to be downloaded, on Windows even more than 5. Later starts are quick.`), SLOW_START_MS);
     const limit = AbortSignal.timeout(START_MS);
     try {
       await connection.start();
