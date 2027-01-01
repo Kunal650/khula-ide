@@ -60,7 +60,7 @@ async function run(target) {
   const file = path.join(project, "basket.mjs");
   await writeFile(file, `${BROKEN}\n`);
   await writeFile(path.join(project, "basket.test.mjs"),
-    'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { total } from "./basket.mjs";\ntest("counts quantities", () => assert.equal(total([{ price: 2, quantity: 3 }]), 6));\n');
+    'import assert from "node:assert/strict";\nimport { test } from "node:test";\nimport { total } from "./basket.mjs";\nconsole.log("in the sandbox:", process.env.KHULA_SANDBOX);\ntest("counts quantities", () => assert.equal(total([{ price: 2, quantity: 3 }]), 6));\n');
   await writeFile(path.join(project, "AGENTS.md"), "Always be kind to baskets.\n");
   await writeFile(path.join(project, "typed.ts"), 'import { total } from "./basket.mjs";\nconst text: string = 5;\nexport { text, total };\n');
   await writeFile(path.join(project, "typed.py"), 'text: str = 5\n');
@@ -86,6 +86,23 @@ async function run(target) {
   const card = (name) => page.getByRole("region", { name });
   try {
     await page.getByRole("button", { name: "Trust this folder" }).click();
+
+    // The agent's commands run in the sandbox of this system, if it has one.
+    await page.keyboard.press("Control+,");
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    await settings.getByText("You are asked about each command as before").waitFor();
+    const choice = settings.getByLabel("Run the agent\u2019s commands in a sandbox");
+    const sandbox = await choice.isEnabled();
+    assert.ok(sandbox || !process.env.KHULA_NEEDS_SANDBOX, await settings.innerText());
+    if (sandbox) {
+      await choice.check();
+      await settings.getByRole("button", { name: "Save sandbox" }).click();
+      await settings.getByText("Sandbox saved.").waitFor();
+    }
+    console.log(`${target}: ${sandbox ? "with" : "without"} the sandbox`);
+    await page.keyboard.press("Escape");
+    await settings.waitFor({ state: "detached" });
+
     await page.getByLabel("Message to the agent").fill("The basket total is wrong. Fix it.");
     await page.keyboard.press("Enter");
 
@@ -117,6 +134,7 @@ async function run(target) {
     assert.match(JSON.stringify(model.requests[0].messages), /Always be kind to baskets/);
     const outputs = model.requests[3].messages.filter((message) => message.role === "tool").map((message) => message.content);
     assert.match(outputs[0], /fail 1[\s\S]*Exit code 1/);
+    assert.match(outputs[0], sandbox ? /in the sandbox: 1/ : /in the sandbox: undefined/);
     assert.match(outputs.at(-1), /basket fixed/);
     assert.match(outputs.at(-2), /pass 1[\s\S]*Exit code 0/);
     assert.ok(!JSON.stringify(model.requests).includes(SECRET));

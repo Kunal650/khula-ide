@@ -14,6 +14,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { CoreError, type SandboxStatus } from "../../shared/protocol.ts";
 import { isInside } from "../workspace/index.ts";
+import { unpacked } from "../lsp/programs.ts";
 import { KEPT } from "./hidden.ts";
 import { bubblewrapArgs } from "./linux.ts";
 import { seatbeltProfile } from "./macos.ts";
@@ -38,7 +39,7 @@ export interface Launch {
 
 const SEATBELT = "/usr/bin/sandbox-exec";
 const WINDOWS_HELPER = ["./khula-sandbox.exe", "../../../dist/core/khula-sandbox.exe"]
-  .map((name) => fileURLToPath(new URL(name, import.meta.url)));
+  .map((name) => unpacked(fileURLToPath(new URL(name, import.meta.url)))); // Windows cannot start a program inside app.asar.
 const windowsHelper = (): string | undefined => WINDOWS_HELPER.find((file) => existsSync(file));
 
 const run = (program: string, args: string[], timeout: number): Promise<{ ok: boolean; text: string }> =>
