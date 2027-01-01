@@ -8,7 +8,7 @@ and checks its work. Nothing changes until you approve it, everything it sends
 or does is in a log you can read, and one button undoes its edits: those of the
 last request, or all of them.
 
-> **Status: early alpha (0.8).** It works end to end in our tests. The tests use a
+> **Status: early alpha (0.10).** It works end to end in our tests. The tests use a
 > scripted stand-in for the model. Real models have done two small tasks: Gemini on
 > Windows, and Qwen 3.5 on an ordinary processor with the network off. More runs are needed. See
 > [what is tested](docs/TRANSPARENCY.md#what-has-and-has-not-been-tested).

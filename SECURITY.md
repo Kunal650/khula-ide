@@ -57,7 +57,8 @@ one, and the card says where it runs.
 
 - If the sandbox cannot start, the command does not run. The agent can ask to run one outside; an allow rule never does that.
 - On Windows, Khula puts a label on the project's folder, and takes it away when you turn the sandbox off. It says that programs with low
-  rights may write there, if they run as you.
+  rights may write there, if they run as you. Programs that lie in the folder start with low rights themselves as long as it is there, also
+  when you start them. One that writes to other places, such as an app you build there, then fails until you turn the sandbox off.
 - It limits a command while it runs. What the command leaves in the project, such as a changed script, can still do harm when you run it later.
 - It does not cover other agents, MCP servers, commands after edits, language servers and your own terminal.
 - `test/sandbox/breakout.test.ts` tries to get out on all three systems, on every change. That it fails is no proof that there is no way.

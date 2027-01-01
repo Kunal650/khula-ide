@@ -193,9 +193,9 @@ describe.skipIf(problem !== null)("the sandbox of this system", () => {
     ];
     try {
       const said: string[] = [];
-      if (process.env.KHULA_NEEDS_SANDBOX && !WINDOWS) {
+      if (process.env.KHULA_NEEDS_SANDBOX) {
         // To know that a way would work at all: the same without the sandbox.
-        for (const way of ways.slice(0, 5)) {
+        for (const way of ways.slice(0, WINDOWS ? 6 : 5)) {
           const { output } = await runCommand({ command: way, cwd: root, env: childEnv(), timeoutMs: 15_000, signal: new AbortController().signal, onProgress: () => {} });
           await new Promise((next) => setTimeout(next, 2_000));
           said.push(`WITHOUT A SANDBOX ${existsSync(mark) ? "IT WORKS" : "it fails"}: ${way}\n  -> ${output.trim().slice(0, 200)}`);
