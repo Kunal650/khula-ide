@@ -1,5 +1,6 @@
 /** Questions in the terminal. Nothing counts as a yes except a clear yes to the question on the screen. */
 import type { AgentOption, PermissionReply, PermissionRequest } from "../shared/protocol.ts";
+import { sandboxText } from "../shared/sandbox.ts";
 import { exact, shown, warnings } from "./text.ts";
 
 export interface Question {
@@ -22,9 +23,10 @@ export function questionFor(request: PermissionRequest): Question {
         request.keepsRunning ? "Start this and keep it running? It ends when Khula ends." : "Run this command?",
         ...indent(exact(request.command)),
         ...(request.reason ? [`The agent's reason: ${shown(request.reason)}`] : []),
+        ...(request.sandbox ? [sandboxText(request.sandbox)] : []),
         ...warnings(request.command),
       ],
-      prompt: "y = once, a = always this command, n = no", always: true,
+      ...(request.sandbox === "outside" ? { prompt: "y = once, n = no", always: false } : { prompt: "y = once, a = always this command, n = no", always: true }),
     };
     case "edit": return {
       lines: [

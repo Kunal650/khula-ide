@@ -6,6 +6,7 @@ import { icon } from "../lib/icons.ts";
 import type { IconName } from "../lib/icons.ts";
 import { renderMarkdown, renderSource } from "../lib/markdown.ts";
 import { concerns } from "../../shared/reveal.ts";
+import { sandboxText } from "../../shared/sandbox.ts";
 import { exact, label } from "../lib/visible.ts";
 import { reply } from "../session.ts";
 import { openDiff, openFile } from "./editor.ts";
@@ -89,6 +90,7 @@ const button = (text: string, run: () => void, primary = false): HTMLButtonEleme
 
 function commandCard(request: Of<"command">): HTMLElement {
   const allow = (decision: "allow" | "allow-always") => () => void answer(element, request, { decision });
+  const outside = request.sandbox === "outside";
   const lines = request.command.split("\n").length;
   const element = card({
     request, icon: "terminal", title: request.keepsRunning ? "Start this and keep it running?" : "Run this command?",
@@ -97,9 +99,11 @@ function commandCard(request: Of<"command">): HTMLElement {
       request.keepsRunning ? h("p", { class: "card-reason" }, "It runs until you or the agent stop it, or Khula closes.") : null,
       lines > 1 ? h("p", { class: "card-reason" }, `${lines} lines, all shown.`) : null,
       h("pre", { class: "exact command", "aria-label": "Command", tabindex: "0" }, exact(request.command)),
+      outside ? h("div", { class: "card-warning" }, icon("warn"), h("div", null, sandboxText("outside")))
+        : request.sandbox ? h("p", { class: "card-reason" }, sandboxText(request.sandbox)) : null,
       warnings(request.command),
     ],
-    approve: [button(request.keepsRunning ? "Start" : "Run once", allow("allow"), true), button("Always allow this command", allow("allow-always"))],
+    approve: [button(request.keepsRunning ? "Start" : "Run once", allow("allow"), true), ...(outside ? [] : [button("Always allow this command", allow("allow-always"))])],
     denyLabel: "Deny", denyPlaceholder: "What should the agent do instead? (optional)",
   });
   return element;

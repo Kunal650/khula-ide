@@ -1,5 +1,5 @@
 /** Model, key, MCP servers, rules, trust and looks. */
-import type { EditHook, ModelConfig, ProviderId, Settings } from "../../shared/protocol.ts";
+import type { EditHook, ModelConfig, ProjectInfo, ProviderId, Settings } from "../../shared/protocol.ts";
 import { sameModel, serverOf } from "../../shared/models.ts";
 import { setTrust } from "../app.ts";
 import { fill, h, uid } from "../lib/dom.ts";
@@ -209,6 +209,7 @@ function projectSection(): HTMLElement | null {
     h("div", { class: "check" }, trust, h("label", { for: trust.id }, "Trusted"),
       h("p", { class: "hint-text" }, "Off means restricted mode: no commands, terminal, Git, MCP servers or auto-edit."),
       project.tooWide ? h("p", { class: "hint-text" }, wideText(project), " A folder with a single project is safer.") : null),
+    sandboxForm(project),
     h("form", { onsubmit: (event) => {
       event.preventDefault();
       void rules.run(async () => {
@@ -226,6 +227,28 @@ function projectSection(): HTMLElement | null {
       field("Run after the agent edits a file, one per line", hooks, ["For example a formatter: ", h("code", null, "*.go: gofmt -w {file}"),
         ". The files are given as in .gitignore, and ", h("code", null, "{file}"), " is the full path. These run without asking, only in a trusted folder. Each is a program with its arguments: signs such as ", h("code", null, "&&"), " and ", h("code", null, "|"), " do nothing."]),
       h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save commands"), hooksStatus.element)));
+}
+
+function sandboxForm(project: ProjectInfo): HTMLElement {
+  const on = h("input", { type: "checkbox", id: uid("sandbox"), checked: project.sandbox.on });
+  const network = h("input", { type: "checkbox", id: uid("sandbox-network"), checked: project.sandbox.network });
+  const status = outcome();
+  const about = h("p", { class: "hint-text" }, "Looking at what this computer can do\u2026");
+  const networkRow = h("div", { class: "check", hidden: true }, network, h("label", { for: network.id }, "Commands in the sandbox may use the network"),
+    h("p", { class: "hint-text" }, "Needed for downloads such as ", h("code", null, "npm install"), ". Without it, the agent asks you to run those outside the sandbox."));
+  void rpc.call("project.sandbox", {}).then((can) => {
+    networkRow.hidden = !can.closesNetwork;
+    about.textContent = `Commands of Khula\u2019s agent can then change only this folder and temporary files, and nothing in .git. ${
+      can.closesNetwork ? "They have no network unless you allow it, and the usual places of keys and passwords are hidden from them." : "On Windows they can still read your files and use the network: closing those would need an administrator. Windows notes an access right for the sandbox on the files of this folder, and Khula takes it back when you turn this off."
+    } You are asked about each command as before.${can.problem ? ` It cannot be used now: ${can.problem}` : ""}`;
+    on.disabled = can.problem !== null && !on.checked;
+  }, (error: unknown) => { about.textContent = `What this computer can do is not known: ${error instanceof Error ? error.message : String(error)}`; });
+  return h("form", { onsubmit: (event) => {
+    event.preventDefault();
+    void status.run(async () => store.set({ project: await rpc.call("project.setSandbox", { on: on.checked, network: network.checked }) }), "Sandbox saved.");
+  } },
+    h("div", { class: "check" }, on, h("label", { for: on.id }, "Run the agent\u2019s commands in a sandbox"), about), networkRow,
+    h("div", { class: "row" }, h("button", { type: "submit", class: "button" }, "Save sandbox"), status.element));
 }
 
 function limitsSection(): HTMLElement {

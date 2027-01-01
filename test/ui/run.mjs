@@ -1351,6 +1351,35 @@ await flow("another agent: add it, work with it, go back", { mock: opened }, asy
   await page.locator(".session-row", { hasText: "Gemini CLI" }).waitFor();
 });
 
+await flow("sandbox: turn it on, and see where a command runs", { mock: opened }, async (page, mock) => {
+  await page.getByText("What are we building?").waitFor();
+  await page.keyboard.press("Control+,");
+  const dialog = page.getByRole("dialog", { name: "Settings" });
+  await dialog.getByText("the usual places of keys and passwords are hidden").waitFor();
+  await dialog.getByLabel("Run the agent\u2019s commands in a sandbox").check();
+  await dialog.getByRole("button", { name: "Save sandbox" }).scrollIntoViewIfNeeded();
+  await shoot(page, "sandbox-settings-dark");
+  await dialog.getByRole("button", { name: "Save sandbox" }).click();
+  await dialog.getByText("Sandbox saved.").waitFor();
+  assert.deepEqual(mock.lastCall("project.setSandbox"), { on: true, network: false });
+  await page.keyboard.press("Escape");
+  await send(page, "keep quiet");
+  await until(() => [...mock.sessions.values()].some((s) => s.running), "the session runs");
+  const { id } = [...mock.sessions.values()].find((s) => s.running);
+  const ask = (sandbox) => void mock.askFrom(id, { kind: "command", command: "npm test", reason: "Check it", sandbox });
+  ask({ network: false, hidesSecrets: true });
+  const card = page.getByRole("region", { name: "Run this command?" });
+  await card.getByText("It has no network.").waitFor();
+  await card.getByRole("button", { name: "Always allow this command" }).waitFor();
+  await shoot(page, "sandbox-card-dark");
+  await card.getByRole("button", { name: "Run once" }).click();
+  await card.waitFor({ state: "detached" });
+  ask("outside");
+  await card.getByText("outside the sandbox, with all your rights").waitFor();
+  assert.equal(await card.getByRole("button", { name: "Always allow this command" }).count(), 0);
+  await shoot(page, "sandbox-outside-dark");
+});
+
 await flow("another agent: a command that is only a title", { mock: opened }, async (page, mock) => {
   await page.getByText("What are we building?").waitFor();
   await send(page, "keep quiet");

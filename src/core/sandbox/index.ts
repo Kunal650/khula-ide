@@ -72,14 +72,8 @@ async function boxFor(root: string, dataDir: string, network: boolean): Promise<
   return { root, dataDir: await realpath(dataDir), tmp: await realpath(tmp), cache: await realpath(cache), network };
 }
 
-/** An identity that only the sandbox of this project uses. It belongs to no account. */
-export function projectSid(root: string): string {
-  const hash = createHash("sha256").update(`khula ${root.toLowerCase()}`).digest();
-  return `S-1-5-21-${[0, 4, 8].map((at) => hash.readUInt32LE(at)).join("-")}-${1000 + hash.readUInt16LE(12)}`;
-}
-
 function windowsAccess({ root, tmp, cache }: Box): string[] {
-  return ["--sid", projectSid(root), ...[root, tmp, cache].flatMap((dir) => ["--write", dir]), ...KEPT.flatMap((name) => ["--keep", path.join(root, name)])];
+  return [...[root, tmp, cache].flatMap((dir) => ["--write", dir]), ...KEPT.flatMap((name) => ["--keep", path.join(root, name)])];
 }
 
 /** Gives or takes the access that Windows notes on the project's files. Elsewhere there is nothing to do. */

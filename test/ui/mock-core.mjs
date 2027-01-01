@@ -81,6 +81,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
   let open = project;
   const trust = new Map(project ? [[project, trusted]] : []);
   let hooks = [];
+  let sandbox = { on: false, network: false };
   const skills = [{ name: "release", description: "How to <b>release</b>\u200b", from: "personal", path: "/home/you/.agents/skills/release/SKILL.md" }, { name: "tidy", description: "", from: "project", path: "/work/basket/.agents/skills/tidy/SKILL.md" }];
   let rules = { allow: ["npm test"], deny: ["rm -rf *"] };
   let settings = {
@@ -101,7 +102,7 @@ export async function startMock({ port = 0, project = null, trusted = false, has
 
   const info = () => open && {
     tooWide: open === project ? tooWide : null, root: open, name: open.split("/").pop(), trusted: trust.get(open) ?? false,
-    instructionsFile: files.has("AGENTS.md") ? "AGENTS.md" : null, rules, hooks,
+    instructionsFile: files.has("AGENTS.md") ? "AGENTS.md" : null, rules, hooks, sandbox,
   };
   const needProject = () => open || fail("no-project", "Open a folder first.");
   const needTrust = () => { needProject(); if (!trust.get(open)) fail("untrusted", "This folder is in restricted mode."); };
@@ -341,6 +342,8 @@ export async function startMock({ port = 0, project = null, trusted = false, has
       calls.push({ method: "trust saved" });
       return info();
     },
+    "project.sandbox": () => ({ problem: null, hidesSecrets: true, closesNetwork: true }),
+    "project.setSandbox": (next) => { sandbox = next; return info(); },
     "project.setHooks": (next) => { hooks = next; return info(); },
     "project.skills": () => (trust.get(open) ? skills : skills.slice(0, 1)),
     "project.setRules": (next) => { rules = next; return info(); },

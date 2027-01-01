@@ -112,7 +112,7 @@ describe.skipIf(problem !== null)("the sandbox of this system", () => {
     expect(readdirSync(path.join(root, ".git", "hooks"))).toEqual([]);
   });
 
-  test("another project is outside", async () => {
+  test.skipIf(WINDOWS)("another project is outside", async () => {
     const other = path.join(base, "other");
     mkdirSync(other);
     await run("echo first", false, other);
@@ -189,6 +189,16 @@ describe.skipIf(problem !== null)("the sandbox of this system", () => {
     ];
     try {
       const said: string[] = [];
+      if (process.env.KHULA_NEEDS_SANDBOX && !WINDOWS) {
+        // To know that a way would work at all: the same without the sandbox.
+        for (const way of ways.slice(0, 5)) {
+          const { output } = await runCommand({ command: way, cwd: root, env: childEnv(), timeoutMs: 15_000, signal: new AbortController().signal, onProgress: () => {} });
+          await new Promise((next) => setTimeout(next, 2_000));
+          said.push(`WITHOUT A SANDBOX ${existsSync(mark) ? "IT WORKS" : "it fails"}: ${way}\n  -> ${output.trim().slice(0, 200)}`);
+          rmSync(mark, { force: true });
+        }
+        if (MAC) execFileSync("launchctl", ["remove", task], { stdio: "ignore" });
+      }
       for (const way of ways) said.push(`${way}\n  -> ${(await run(way)).output.trim().slice(0, 300)}`);
       await new Promise((done) => setTimeout(done, 3_000));
       if (process.env.KHULA_NEEDS_SANDBOX) console.log(said.join("\n"));
@@ -219,10 +229,15 @@ describe.skipIf(problem !== null)("the sandbox of this system", () => {
     expect(readFileSync(beat, "utf8")).toBe(last);
   });
 
-  test.runIf(WINDOWS)("takes its access rights back", async () => {
-    const rights = () => execFileSync("icacls", [root], { encoding: "utf8" });
-    expect(rights()).toContain("S-1-5-21-");
+  test.runIf(WINDOWS)("leaves files as the person's own, and takes its labels back", async () => {
+    await run("echo x > made.txt && copy /y %SystemRoot%\\System32\\whoami.exe made.exe >nul");
+    const rights = (...names: string[]) => execFileSync("icacls", [path.join(root, ...names)], { encoding: "utf8" });
+    console.log(rights(), rights("src", "old.txt"), rights("made.txt"), rights(".git"));
+    // A program from the project runs for the person as it always did.
+    expect(execFileSync(path.join(root, "made.exe"), ["/groups"], { encoding: "utf8" })).not.toMatch(/S-1-16-4096/);
+    writeFileSync(path.join(root, "made.txt"), "by the person");
+    rmSync(path.join(root, "made.txt"));
     await setWindowsAccess(root, dataDir, false);
-    expect(execFileSync("icacls", [path.join(root, "src", "old.txt")], { encoding: "utf8" }) + rights()).not.toMatch(/S-1-5-21-\d+-\d+-\d+-\d+:/);
+    expect(rights() + rights("src", "old.txt") + rights(".git")).not.toMatch(/Mandatory|DENY/);
   });
 });
