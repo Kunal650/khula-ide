@@ -2,6 +2,7 @@
 import { type ChildProcess, spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { CoreError, type RunningProcess } from "../../shared/protocol.ts";
+import type { Launch } from "../sandbox/index.ts";
 import { HeadTail, killGroup } from "./command.ts";
 
 export const MAX_PROCESSES = 5;
@@ -42,13 +43,14 @@ export class Processes {
     return this.#live().map(({ id, command, startedAt }) => ({ id, command, startedAt }));
   }
 
-  start(command: string, cwd: string, env: NodeJS.ProcessEnv): string {
+  /** `launch` starts the command in its own way, such as in a sandbox. `onEnd` is called once. */
+  start(command: string, cwd: string, env: NodeJS.ProcessEnv, launch?: Launch, onEnd?: () => void): string {
     if (this.#live().length >= MAX_PROCESSES) {
       throw new CoreError("bad-request", `${MAX_PROCESSES} processes are running already. Stop one first.`);
     }
-    const child = spawn(command, {
-      shell: true, cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true,
-    });
+    const options = { cwd, stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true };
+    const child = launch ? spawn(launch.program, launch.args, { ...options, env: launch.env }) : spawn(command, { ...options, env, shell: true });
+    if (onEnd) child.once("error", onEnd).once("exit", onEnd);
     const entry: Entry = {
       id: `p${++this.#count}`, command, startedAt: new Date().toISOString(), child,
       unread: new HeadTail(), hasUnread: false, lastOutput: 0, ended: null,

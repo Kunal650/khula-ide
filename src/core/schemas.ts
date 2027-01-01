@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { EditHook, LanguageServerConfig, Limits, McpServerConfig, Method, Methods, ModelConfig, OutsideAgentConfig, PermissionRules } from "../shared/protocol.ts";
+import type { EditHook, LanguageServerConfig, Limits, McpServerConfig, Method, Methods, ModelConfig, OutsideAgentConfig, PermissionRules, SandboxChoice } from "../shared/protocol.ts";
 import { splitCommand } from "./agent/hooks.ts";
 import { BUILT_IN_EXTENSIONS } from "./lsp/languages.ts";
 
@@ -29,6 +29,8 @@ export const hooksSchema: z.ZodType<EditHook[]> = z.array(z.object({
   files: oneLine,
   command: oneLine.refine((value) => splitCommand(value) !== null, "Give a program and its arguments. Each quote needs an end."),
 })).max(20);
+
+export const sandboxSchema: z.ZodType<SandboxChoice> = z.object({ on: z.boolean(), network: z.boolean() });
 
 const baseUrl = z.url({ protocol: /^https?$/ }).max(2000).optional();
 export const modelConfigSchema: z.ZodType<ModelConfig> = z.object({
@@ -112,6 +114,8 @@ export const paramSchemas: { [K in Method]: z.ZodType<Methods[K][0]> } = {
   "project.trust": z.object({ trusted: z.boolean() }),
   "project.setRules": rulesSchema,
   "project.setHooks": hooksSchema,
+  "project.sandbox": none,
+  "project.setSandbox": sandboxSchema,
   "project.skills": none,
 
   "fs.list": z.object({ path: filePath }),

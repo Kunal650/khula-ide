@@ -14,6 +14,7 @@ import { Project } from "./project.ts";
 import { checkModel } from "./providers/check.ts";
 import { listModels } from "./providers/index.ts";
 import { ProviderError } from "./providers/types.ts";
+import { sandboxStatus, setWindowsAccess } from "./sandbox/index.ts";
 import { makeSample } from "./sample.ts";
 import { paramSchemas } from "./schemas.ts";
 import type { KeyRing } from "./secrets.ts";
@@ -235,6 +236,18 @@ export class Core {
     "project.setHooks": async (hooks) => {
       const project = this.#open();
       await this.#options.state.updateProject(project.root, (record) => ({ ...record, hooks }));
+      return project.info();
+    },
+    "project.sandbox": () => sandboxStatus(),
+    "project.setSandbox": async (sandbox) => {
+      const project = this.#open();
+      if (sandbox.on) {
+        const { problem } = await sandboxStatus();
+        if (problem) throw new CoreError("failed", problem);
+        if (project.info().tooWide) throw new CoreError("bad-request", "This folder holds far more than one project, so a sandbox would protect little. Open the folder of one project.");
+      }
+      if (sandbox.on !== project.info().sandbox.on) await setWindowsAccess(project.root, this.#options.state.dataDir, sandbox.on);
+      await this.#options.state.updateProject(project.root, (record) => ({ ...record, sandbox }));
       return project.info();
     },
     "project.skills": async () => {

@@ -136,6 +136,23 @@ export interface ProjectInfo {
   rules: PermissionRules;
   /** The person's own commands for after the agent's edits. Never from the project's files. */
   hooks: EditHook[];
+  sandbox: SandboxChoice;
+}
+
+/** For the commands of Khula's agent in this project. */
+export interface SandboxChoice {
+  on: boolean;
+  /** Commands in it may use the network. Without effect where it cannot be closed. */
+  network: boolean;
+}
+
+/** What the sandbox of this system does, apart from keeping commands from changing anything outside the project. */
+export interface SandboxStatus {
+  /** Why it cannot be used, or null. */
+  problem: string | null;
+  /** The usual places of keys and passwords cannot be read. */
+  hidesSecrets: boolean;
+  closesNetwork: boolean;
 }
 
 export interface EditHook {
@@ -193,7 +210,11 @@ export type PermissionRequest = { id: string; sessionId: string } & (
       hunks: DiffHunk[];
     }
   /** `keepsRunning`: it goes on after the agent's step, until someone stops it or the session is closed. */
-  | { kind: "command"; command: string; reason: string; keepsRunning?: boolean }
+  | {
+      kind: "command"; command: string; reason: string; keepsRunning?: boolean;
+      /** Left out when the sandbox is off. "outside": it is on, and this command would run without it. */
+      sandbox?: "outside" | { network: boolean; hidesSecrets: boolean };
+    }
   | { kind: "plan"; plan: string }
   /** The session has reached the person's spending limit. Going on allows `limitUsd` more. */
   | { kind: "spending"; spentUsd: number; limitUsd: number }
@@ -475,6 +496,9 @@ export interface Methods {
   "project.setRules": [PermissionRules, ProjectInfo];
 
   "project.setHooks": [EditHook[], ProjectInfo];
+  "project.sandbox": [Record<string, never>, SandboxStatus];
+  /** On Windows this notes access rights on the project's files, which takes a while for a large project. */
+  "project.setSandbox": [SandboxChoice, ProjectInfo];
   /** Those of the person, and those of the open project when it is trusted. */
   "project.skills": [Record<string, never>, SkillInfo[]];
 

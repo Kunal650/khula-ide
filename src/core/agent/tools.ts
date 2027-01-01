@@ -13,6 +13,9 @@ const MAX_HELPERS = 4;
 
 const filePath = z.string().min(1).describe("Path relative to the project folder, with forward slashes");
 
+const outsideSandbox = z.boolean().optional()
+  .describe("Only when a khula-note says that there is a sandbox and the command cannot work in it: run it without, which the person has to approve each time. Say in the reason what it needs");
+
 const SCHEMAS = {
   read_file: z.object({
     path: filePath,
@@ -39,10 +42,12 @@ const SCHEMAS = {
     reason: z.string().describe("One short sentence for the person who approves it: what this is for"),
     timeout_seconds: z.number().positive().max(MAX_TIMEOUT_S).optional()
       .describe(`Default ${DEFAULT_TIMEOUT_S}`),
+    outside_sandbox: outsideSandbox,
   }),
   start_process: z.object({
     command: z.string().min(1).describe("Shell command that keeps running, such as a development server or a watcher"),
     reason: z.string().describe("One short sentence for the person who approves it: what this is for"),
+    outside_sandbox: outsideSandbox,
   }),
   read_process: z.object({
     process: z.string().describe("The id that start_process returned"),

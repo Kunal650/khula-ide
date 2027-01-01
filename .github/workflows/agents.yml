@@ -3,7 +3,7 @@ name: Other agents
 on:
   workflow_dispatch:
   push:
-    branches: [try/**]
+    branches: [try/agents**]
 permissions:
   contents: read
 jobs:

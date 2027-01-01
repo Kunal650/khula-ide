@@ -177,7 +177,7 @@ export async function harness(options: { trusted?: boolean; real?: boolean } & A
   const h = {
     root,
     dataDir: path.join(base, "data"),
-    project: { root, name: "project", trusted: options.trusted ?? true, tooWide: null, instructionsFile: null, rules: { allow: [], deny: [] }, hooks: [] },
+    project: { root, name: "project", trusted: options.trusted ?? true, tooWide: null, instructionsFile: null, rules: { allow: [], deny: [] }, hooks: [], sandbox: { on: false, network: false } },
     model: { provider: "openai-compatible", model: "fake-model", baseUrl: "http://fake.test/v1" },
     keys: {},
     limits: { spendUsd: null, keepDays: null },

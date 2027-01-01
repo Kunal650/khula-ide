@@ -76,6 +76,12 @@ ${skills.map(({ name, description }) => `- ${name}${description ? `: ${descripti
 /** The person began their message with /name. */
 export const skillNote = (name: string, text: string): string => note(`The person asks for the skill ${name}. This is what use_skill gives for it:\n${text.replaceAll("</khula-note", "<\\/khula-note")}`);
 
+/** `null`: there is none. */
+export function sandboxNote(sandbox: { network: boolean; hidesSecrets: boolean } | null): string {
+  if (!sandbox) return note("There is no sandbox any more: commands run with the person's rights.");
+  return note(`Your commands run in a sandbox. They can change files only in the project folder and in the temporary folder, and nothing in .git or .khula, so "git commit" and global installs fail. ${sandbox.hidesSecrets ? "Folders with keys and passwords look empty or cannot be read. " : ""}${sandbox.network ? "" : "They have no network: downloads fail, and nobody outside reaches a server that you start. "}When a command fails because of this, do not look for a way around it. If the task needs it, call the tool again with outside_sandbox, and the person decides.`);
+}
+
 export function modeNote(mode: AgentMode, trusted: boolean): string {
   const text = {
     ask: "The mode is \"ask\": edits, commands and MCP tools wait for the person's approval.",

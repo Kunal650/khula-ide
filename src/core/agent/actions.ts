@@ -14,6 +14,8 @@ import type { WebPage } from "../web/page.ts";
 import { checkEdit } from "./check.ts";
 import { holdsPrivateKey, isSecretFile } from "../../shared/secret-files.ts";
 import { runEditHooks } from "./hooks.ts";
+import { inSandbox, type Launch, sandboxStatus } from "../sandbox/index.ts";
+import { watchForGit } from "../sandbox/new-git.ts";
 import type { Processes, Reading } from "./processes.ts";
 import { numbered, type ToolInput } from "./tools.ts";
 
@@ -241,17 +243,52 @@ export async function editFile(
   return { status: "done", output: `${old ? "Changed" : "Created"} ${file}.${problems}` };
 }
 
-/** The same rules decide for a command that ends and for one that keeps running. */
-export function permitCommand(host: ActionHost, command: string, reason: string, keepsRunning: boolean): Promise<Outcome | null> {
+/** Where a command would run now: null without a sandbox. */
+async function placeFor(host: ActionHost, outside: boolean): Promise<"outside" | { network: boolean; hidesSecrets: boolean } | null> {
+  const { on, network } = host.project().sandbox;
+  if (!on) return null;
+  if (outside) return "outside";
+  const { hidesSecrets, closesNetwork } = await sandboxStatus();
+  return { hidesSecrets, network: network || !closesNetwork };
+}
+
+/**
+ * The same rules decide for a command that ends and for one that keeps running.
+ * `place` is where it will run. An allow rule was made for the sandbox when there
+ * is one, so it does not let a command out of it.
+ */
+export function permitCommand(
+  host: ActionHost, command: string, reason: string, keepsRunning: boolean, place: Awaited<ReturnType<typeof placeFor>>,
+): Promise<Outcome | null> {
+  const outside = place === "outside";
   return permit(host, {
-    what: `${keepsRunning ? "Start" : "Run"} ${command}`,
+    what: `${keepsRunning ? "Start" : "Run"} ${command}${outside ? " (outside the sandbox)" : place ? " (in the sandbox)" : ""}`,
     noun: "command",
-    question: () => ({ kind: "command", command, reason, ...(keepsRunning && { keepsRunning }) }),
+    question: () => ({ kind: "command", command, reason, ...(keepsRunning && { keepsRunning }), ...(place && { sandbox: place }) }),
     deniedBy: () => deniedBy(command, host.project().rules),
-    isAllowed: () => isAllowed(command, host.project().rules),
-    saveRule: () => saveRule(host, canSaveAsRule(command) ? command.trim() : null,
-      "This command ran, but Khula will ask again next time: commands with shell operators or a final \"*\" cannot be always allowed."),
+    isAllowed: () => !outside && isAllowed(command, host.project().rules),
+    saveRule: () => saveRule(host, !outside && canSaveAsRule(command) ? command.trim() : null,
+      outside ? "This command ran, but Khula will ask again next time: it runs outside the sandbox." : "This command ran, but Khula will ask again next time: commands with shell operators or a final \"*\" cannot be always allowed."),
   });
+}
+
+/** Checked again after the question: the person may have turned the sandbox on or off meanwhile. */
+async function launchFor(host: ActionHost, command: string, place: Awaited<ReturnType<typeof placeFor>>): Promise<{ launch?: Launch; ended(): Promise<string> }> {
+  const { on, network } = host.project().sandbox;
+  if (on !== (place !== null)) throw new CoreError("conflict", "The person changed the sandbox setting meanwhile, so the command did not run. Call the tool again.");
+  if (place === null || place === "outside") return { ended: async () => "" };
+  const { root } = host.workspace();
+  const launch = await inSandbox(command, host.deps.childEnv(), { root, dataDir: host.deps.dataDir, network: network && place.network });
+  const ended = watchForGit(root);
+  return {
+    launch,
+    ended: async () => {
+      const name = await ended();
+      if (!name) return "";
+      await host.notice("info", `A command in the sandbox made a Git repository here. Git can run programs from its configuration, so Khula renamed it to ${name}.`);
+      return `\n\nThe command made a .git folder, which the sandbox does not allow. It was renamed to ${name}. Make a repository with outside_sandbox.`;
+    },
+  };
 }
 
 const START_WAIT_MS = 10_000;
@@ -259,12 +296,20 @@ const START_WAIT_MS = 10_000;
 export async function startProcess(
   host: ActionHost, processes: Processes, tool: Extract<ToolInput, { name: "start_process" }>,
 ): Promise<Outcome> {
-  const { command, reason } = tool.input;
-  const refused = await permitCommand(host, command, reason, true);
+  const { command, reason, outside_sandbox: outside = false } = tool.input;
+  const place = await placeFor(host, outside);
+  const refused = await permitCommand(host, command, reason, true, place);
   if (refused) return refused;
   // An allow rule can let it through after the person pressed Stop.
   if (host.signal.aborted) return denied(STOPPED);
-  const id = processes.start(command, host.workspace().root, host.deps.childEnv());
+  const { launch, ended } = await launchFor(host, command, place);
+  let id: string;
+  try {
+    id = processes.start(command, host.workspace().root, host.deps.childEnv(), launch, () => void ended().catch(() => {}));
+  } catch (error) {
+    await ended();
+    throw error;
+  }
   const reading = await processes.read(id, START_WAIT_MS, host.signal);
   return { ...describeProcess(id, reading), status: reading.ended === null ? "done" : "error" };
 }
@@ -279,19 +324,22 @@ export async function executeCommand(
   tool: Extract<ToolInput, { name: "run_command" }>,
   onProgress: (output: string) => void,
 ): Promise<Outcome> {
-  const { command, reason, timeout_seconds } = tool.input;
-  const refused = await permitCommand(host, command, reason, false);
+  const { command, reason, timeout_seconds, outside_sandbox: outside = false } = tool.input;
+  const place = await placeFor(host, outside);
+  const refused = await permitCommand(host, command, reason, false, place);
   if (refused) return refused;
+  const { launch, ended } = await launchFor(host, command, place);
 
   const timeout = timeout_seconds ?? DEFAULT_TIMEOUT_S;
   const result = await runCommand({
-    command,
+    ...(launch ? { command: launch.program, args: launch.args, env: launch.env } : { command, env: host.deps.childEnv() }),
     cwd: host.workspace().root,
-    env: host.deps.childEnv(),
     timeoutMs: timeout * 1000,
     signal: host.signal,
     onProgress,
   });
+  const made = await ended();
+  const failed = launch && result.ended === "exit" && result.code !== 0 ? " It ran in the sandbox, which may be the reason if something was not permitted or not reachable." : "";
   const ending = {
     exit: result.code === null ? "The command was ended by a signal." : `Exit code ${result.code}`,
     timeout: `Stopped after ${timeout} seconds (timeout).`,
@@ -301,7 +349,7 @@ export async function executeCommand(
   const output = result.output.trimEnd();
   return {
     status: result.ended === "exit" && result.code === 0 ? "done" : "error",
-    output: output ? `${output}\n\n${ending}` : `${ending} (no output)`,
+    output: `${output ? `${output}\n\n${ending}` : `${ending} (no output)`}${failed}${made}`,
   };
 }
 

@@ -22,7 +22,7 @@ export class Project {
     this.#state = state;
     const forbidden = [state.dataDir];
     this.files = new ProjectFiles(root, { forbidden, onChange: (relative) => this.#watcher.touch(relative) });
-    this.git = new Git(this.files, options.childEnv);
+    this.git = new Git(this.files, options.childEnv, () => state.project(root).sandbox.on);
     this.#watcher = new Watcher(root, {
       forbidden,
       onChange: (paths) => {

@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { isConflict } from "../../shared/git.ts";
 import { CoreError, type GitCommit, type GitCommitDetail, type GitFile, type GitOperation, type GitStatus } from "../../shared/protocol.ts";
+import { madeInSandbox } from "../sandbox/new-git.ts";
 import { errnoOf } from "./errors.ts";
 import { decodeText, type ProjectFiles } from "./files.ts";
 
@@ -33,10 +34,12 @@ interface RunOptions {
 export class Git {
   readonly #files: ProjectFiles;
   readonly #childEnv: () => NodeJS.ProcessEnv;
+  readonly #sandboxed: () => boolean;
   /** One at a time, as Git fails when its index is locked. */
   #queue: Promise<unknown> = Promise.resolve();
 
-  constructor(files: ProjectFiles, childEnv: () => NodeJS.ProcessEnv) {
+  constructor(files: ProjectFiles, childEnv: () => NodeJS.ProcessEnv, sandboxed = () => false) {
+    this.#sandboxed = sandboxed;
     this.#files = files;
     this.#childEnv = childEnv;
   }
@@ -295,7 +298,9 @@ export class Git {
     // can then be shown, staged and unstaged by its own path.
     const operation = await this.#operation();
     const { stdout } = await this.#must([
-      "status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all", "--", ".",
+      "status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=all",
+      // To look into a submodule, Git follows its .git file, which a command in the sandbox can change.
+      ...(this.#sandboxed() ? ["--ignore-submodules=dirty"] : []), "--", ".",
     ]);
     return { isRepo: true, ...parseStatus(stdout.toString("utf8"), prefix), operation };
   }
@@ -333,6 +338,7 @@ export class Git {
   }
 
   #run(args: string[], input = "", { timeout = TIMEOUT_MS, env: extra = {} }: RunOptions = {}): Promise<Result> {
+    if (madeInSandbox(this.#files.root)) return Promise.reject(new CoreError("failed", "A command in the sandbox made this repository, so Khula does not use it."));
     const env = this.#childEnv();
     for (const name of REPO_VARIABLES) delete env[name];
     Object.assign(env, {

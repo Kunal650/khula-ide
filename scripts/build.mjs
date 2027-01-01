@@ -4,6 +4,7 @@ import { readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build as bundle } from "esbuild";
+import { buildWindowsSandbox } from "./windows-sandbox.mjs";
 import { mustBeFine } from "./licences.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -49,6 +50,7 @@ async function core() {
     // Some dependencies are CommonJS and call require() for Node's own modules.
     banner: { js: 'import { createRequire as __createRequire } from "node:module"; const require = __createRequire(import.meta.url);' },
   });
+  if (process.platform === "win32") buildWindowsSandbox(path.join(root, "dist/core/khula-sandbox.exe"));
   await writeFile(`${root}/dist/core/third-party-licenses.md`, await licenses(Object.keys(metafile.inputs), ["node-pty", "typescript", "pyright"]));
 }
 

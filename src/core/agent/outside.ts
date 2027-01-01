@@ -632,7 +632,7 @@ export class OutsideAgent {
         await host.decided("allow", "the yes to this command just before", `Run ${shown}`);
         return { decision: "allow" };
       },
-    }, shown, "", false);
+    }, shown, "", false, host.project().sandbox.on ? "outside" : null);
     if (refused) throw new AcpError(REFUSED, refused.output);
     turn.signal.throwIfAborted();
     await this.#session.record("tool", `${this.#name} ran ${shown}`, { agent: this.#name, command: shown });

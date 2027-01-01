@@ -25,7 +25,7 @@ import { OutsideAgent, type OutsideSession } from "./outside.ts";
 import { type McpOffer, offerMcpTools } from "./mcp.ts";
 import { type HelperTool, helperToolSpecs, runHelper } from "./helpers.ts";
 import { findSkills, type Skill, skillText } from "./skills.ts";
-import { continuation, helperPrompt, modeNote, note, skillNote, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
+import { continuation, helperPrompt, modeNote, note, sandboxNote, skillNote, SUMMARY_REQUEST, systemPrompt } from "./prompt.ts";
 import { isSecretFile } from "../../shared/secret-files.ts";
 import { ActivityLog, type Checkpoint, closeToolCalls, type SessionData, sessionDir, writeAtomic } from "./store.ts";
 import { parseTool, runReadTool, type ToolInput, toolSpecs, toolTitle } from "./tools.ts";
@@ -1056,9 +1056,13 @@ export class AgentSession {
     data.notes = [];
     const trusted = this.#deps.getProject()?.trusted ?? false;
     const mode = this.#mode();
-    const told = `${mode} ${trusted}`;
+    const project = this.#deps.getProject();
+    const box = trusted && project?.sandbox.on ? { network: project.sandbox.network || process.platform === "win32", hidesSecrets: process.platform !== "win32" } : null;
+    const told = `${mode} ${trusted}${box ? ` sandbox ${box.network}` : ""}`;
     // What the modes mean is about the tools of Khula's own agent.
     if (told !== data.toldMode && !data.outside) notes.push(modeNote(mode, trusted));
+    const before = /sandbox.*/.exec(data.toldMode)?.[0];
+    if (before !== /sandbox.*/.exec(told)?.[0] && !data.outside) notes.push(sandboxNote(box));
     data.toldMode = told;
     return notes.map((text) => ({ type: "text", text }));
   }

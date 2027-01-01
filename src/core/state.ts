@@ -2,9 +2,9 @@ import { chmod, mkdir, readFile, realpath, rename } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
-import { APP_ID, APP_NAME, type EditHook, type LanguageServerConfig, type Limits, type McpServerConfig, type ModelConfig, type OutsideAgentConfig, type PermissionRules } from "../shared/protocol.ts";
+import { APP_ID, APP_NAME, type EditHook, type LanguageServerConfig, type Limits, type McpServerConfig, type ModelConfig, type OutsideAgentConfig, type PermissionRules, type SandboxChoice } from "../shared/protocol.ts";
 import { sameModel } from "../shared/models.ts";
-import { hooksSchema, languageServersSchema, limitsSchema, mcpServerSchema, modelConfigSchema, outsideAgentSchema, rulesSchema } from "./schemas.ts";
+import { hooksSchema, languageServersSchema, limitsSchema, mcpServerSchema, modelConfigSchema, outsideAgentSchema, rulesSchema, sandboxSchema } from "./schemas.ts";
 import { writeAtomic } from "./workspace/atomic.ts";
 import { errnoOf } from "./workspace/errors.ts";
 
@@ -22,11 +22,13 @@ export interface ProjectRecord {
   trusted: boolean;
   rules: PermissionRules;
   hooks: EditHook[];
+  sandbox: SandboxChoice;
 }
 
+const NO_SANDBOX: SandboxChoice = { on: false, network: false };
 const settingsSchema = z.object({ model: modelConfigSchema, saved: z.array(modelConfigSchema).default([]) });
 const MAX_MODELS = 50;
-const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rules: rulesSchema, hooks: hooksSchema.default([]) }));
+const projectsSchema = z.record(z.string(), z.object({ trusted: z.boolean(), rules: rulesSchema, hooks: hooksSchema.default([]), sandbox: sandboxSchema.default(NO_SANDBOX) }));
 const serversSchema = z.array(mcpServerSchema);
 const agentsSchema = z.array(outsideAgentSchema);
 const recentSchema = z.array(z.string());
@@ -134,7 +136,7 @@ export class StateStore {
   }
 
   project(root: string): ProjectRecord {
-    return this.#projects.get(root) ?? { trusted: false, rules: { allow: [], deny: [] }, hooks: [] };
+    return this.#projects.get(root) ?? { trusted: false, rules: { allow: [], deny: [] }, hooks: [], sandbox: NO_SANDBOX };
   }
 
   updateProject(root: string, change: (record: ProjectRecord) => ProjectRecord): Promise<void> {
